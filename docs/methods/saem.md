@@ -67,9 +67,13 @@ During the exploration a spread or an error SD falls by at most 5 % per iteratio
 
 ## Results
 
-- **−2LL by importance sampling.** At the estimates of each replicate, chains run at fixed
-  population values give each unit's conditional mean and covariance of its scores; a
-  multivariate t proposal (5 degrees of freedom) there gives \(p(y_i)\) by `samples` draws.
+- **−2LL by importance sampling.** At the estimates of each replicate, \(p(y_i)\) by
+  `samples` draws per unit from a defensive mixture: multivariate t distributions (5 degrees
+  of freedom) at the unit's conditional mode with FOCE-I's curvature, and at the mean and
+  covariance of chains run at those estimates, with 10 % of the draws from the distribution
+  between units, so no part of a unit's likelihood is left without draws. As in NONMEM's
+  IMP, the proposal adapts: two rounds of weighted draws each give the unit's mean and
+  covariance, added as a component of the next round; the last round alone gives the value.
   `result.m2ll` is labelled as such, with `result.m2ll_se` (Monte Carlo SE) and `result.ess`
   (the lowest effective sample size among the units). The printout also gives FOCE-I's −2LL
   at the same estimates (`result.foce_m2ll`).
@@ -92,7 +96,7 @@ FOCE-I's −2LL and the exact one.
 
 `result.exact_m2ll(samples=1000)` after a `laplace` fit gives the −2LL at its estimates by the
 same importance sampling, with the proposal at each unit's conditional mode and FOCE-I's
-curvature: `(value, SE, lowest ESS)`. The doctor then reports how far FOCE-I's −2LL is from
+curvature (and the between-unit and adapted components): `(value, SE, lowest ESS)`. The doctor then reports how far FOCE-I's −2LL is from
 it. On theophylline: FOCE-I 353.98, exact 355.50 ± 0.07 (NONMEM's IMP at the same estimates,
 355.47 ± 0.04).
 

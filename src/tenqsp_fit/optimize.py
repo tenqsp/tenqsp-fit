@@ -596,7 +596,7 @@ class Result:
         u = obj._u(np.asarray(self.x, float))
         H = obj.curvature(u, self.modes)
         cov = np.linalg.inv(H)
-        value, se, ess = importance_m2ll(Runs(obj), self.x, np.asarray(self.modes), cov,
+        value, se, ess = importance_m2ll(Runs(obj), self.x, [(np.asarray(self.modes), cov)],
                                          samples, seed)  # fmt: skip
         self.exact = (value, se, float(np.min(ess)))
         self.ess_units = ess

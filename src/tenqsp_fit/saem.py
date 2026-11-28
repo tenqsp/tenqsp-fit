@@ -85,6 +85,8 @@ DRIFT_WINDOW = 100  # ... while the last 100 iterations drift (see _stationary)
 CONDITIONAL_SWEEPS, CONDITIONAL_BURN = 60, 10  # chains at the estimates for the -2LL
 DF = 5.0  # the importance proposal's degrees of freedom
 CHUNK = 50  # importance draws per run
+ADAPT_ROUNDS = 2  # of importance sampling, before the round that gives the value
+PRIOR_SHARE = 0.1  # of the importance draws: from the distribution between units
 
 
 def _h(kind, v):
@@ -376,34 +378,29 @@ def _stationary(trace_u: np.ndarray) -> bool:
 
 
 # ----------------------------------------------------------------------------- importance
-def importance_m2ll(eng: Runs, x, mean, cov, samples=1000, seed=7):
-    """-2LL at ``x`` by importance sampling: per unit a multivariate t proposal (DF degrees of
-    freedom) at ``mean`` (n, q) with covariance ``cov`` (n, q, q), in the normal scores;
-    ``samples`` draws, the same for any x (common random numbers). Returns (-2LL, its Monte
-    Carlo SE, each unit's effective sample size)."""
-    n, q = eng.n, eng.q
+def importance_m2ll(eng: Runs, x, components, samples=1000, seed=7):
+    """-2LL at ``x`` by importance sampling with a defensive mixture proposal per unit, in the
+    normal scores: a multivariate t (DF degrees of freedom) at each of ``components``, a list
+    of (mean (n, q), covariance (n, q, q)) pairs (the conditional mode and FOCE-I curvature,
+    the chains' mean and covariance), sharing 1 - PRIOR_SHARE of the draws, and the
+    distribution between units (N(0, R)) with PRIOR_SHARE, so a unit whose likelihood lies
+    away from every component still gets draws there. As NONMEM's IMP, the proposal adapts:
+    a first round's weighted draws give each unit's mean and covariance, added as a further
+    component of the final round, whose draws alone give the value. The draws are split
+    between the components in fixed numbers and weighted by the mixture density; the same
+    for any x (common random numbers). Returns (-2LL, its Monte Carlo SE, each unit's
+    effective sample size)."""
     x = jnp.asarray(x, dtype=jnp.float64)
-    Lc = np.linalg.cholesky(np.asarray(cov) + 1e-10 * np.eye(q))
-    Linv = np.linalg.inv(Lc)
-    logdet = np.sum(np.log(np.diagonal(Lc, axis1=1, axis2=2)), axis=1)
-    const = gammaln((DF + q) / 2) - gammaln(DF / 2) - q / 2 * np.log(DF * np.pi)
-    R = np.asarray(eng.obj._R(x))
-    Rinv = np.linalg.inv(R)
-    logdetR = np.linalg.slogdet(R)[1]
     rng = np.random.default_rng(seed)
-    E = rng.standard_normal((samples, n, q))
-    W = rng.chisquare(DF, (samples, n)) / DF
-    logw = np.empty((samples, n))
-    for a in range(0, samples, CHUNK):
-        e, w = E[a : a + CHUNK], W[a : a + CHUNK]
-        Zs = mean[None] + np.einsum("nij,snj->sni", Lc, e) / np.sqrt(w)[..., None]
-        L, _ = eng.F(x[None], jnp.asarray(Zs)[None])
-        L = np.asarray(L)[0]
-        y = np.einsum("nij,snj->sni", Linv, Zs - mean[None])
-        log_t = const - logdet[None] - (DF + q) / 2 * np.log1p(np.sum(y**2, axis=2) / DF)
-        log_prior = (-0.5 * np.einsum("sni,ij,snj->sn", Zs, Rinv, Zs) - 0.5 * logdetR
-                     - q / 2 * np.log(2 * np.pi))  # fmt: skip
-        logw[a : a + CHUNK] = -L / 2 + log_prior - log_t
+    adapted = []
+    for _ in range(ADAPT_ROUNDS):
+        Zs, logw = _importance_round(eng, x, [*components, *adapted[-1:]], samples, rng)
+        w = np.exp(logw - logw.max(0))
+        w = w / w.sum(0)
+        mean = np.einsum("sn,sni->ni", w, Zs)
+        d = Zs - mean[None]
+        adapted.append((mean, np.einsum("sn,sni,snj->nij", w, d, d) + 1e-6 * np.eye(eng.q)))
+    _, logw = _importance_round(eng, x, [*components, *adapted[-1:]], samples, rng)
     logw = np.where(np.isfinite(logw), logw, -np.inf)
     ll = logsumexp(logw, axis=0) - np.log(samples)
     wn = np.exp(logw - ll)  # weights over their mean, per unit
@@ -411,6 +408,53 @@ def importance_m2ll(eng: Runs, x, mean, cov, samples=1000, seed=7):
     w = np.exp(logw - logw.max(0))
     ess = w.sum(0) ** 2 / (w**2).sum(0)
     return float(-2 * ll.sum()), se, ess
+
+
+def _importance_round(eng: Runs, x, components, samples, rng):
+    """One round of importance sampling: the draws (samples, n, q) and their log-weights."""
+    n, q = eng.n, eng.q
+    R = np.asarray(eng.obj._R(x))
+    Rinv = np.linalg.inv(R)
+    logdetR = np.linalg.slogdet(R)[1]
+    const = gammaln((DF + q) / 2) - gammaln(DF / 2) - q / 2 * np.log(DF * np.pi)
+    comps = []
+    for mean, cov in components:
+        Lc = np.linalg.cholesky(np.asarray(cov) + 1e-10 * np.eye(q))
+        comps.append((np.asarray(mean, float), Lc, np.linalg.inv(Lc),
+                      np.sum(np.log(np.diagonal(Lc, axis1=1, axis2=2)), axis=1)))  # fmt: skip
+    share = np.array([(1 - PRIOR_SHARE) / len(comps)] * len(comps) + [PRIOR_SHARE])
+    counts = np.floor(share * samples).astype(int)
+    counts[0] += samples - counts.sum()
+    E = rng.standard_normal((samples, n, q))
+    W = rng.chisquare(DF, (samples, n)) / DF
+    C = np.linalg.cholesky(R)
+    Zs_all = np.empty((samples, n, q))
+    a = 0
+    for k, m in enumerate(counts):
+        e = E[a : a + m]
+        if k < len(comps):
+            mean, Lc, _, _ = comps[k]
+            t = np.einsum("nij,snj->sni", Lc, e) / np.sqrt(W[a : a + m])[..., None]
+            Zs_all[a : a + m] = mean[None] + t
+        else:
+            Zs_all[a : a + m] = np.einsum("ij,snj->sni", C, e)
+        a += m
+    logw = np.empty((samples, n))
+    for a in range(0, samples, CHUNK):
+        Zs = Zs_all[a : a + CHUNK]
+        L, _ = eng.F(x[None], jnp.asarray(Zs)[None])
+        L = np.asarray(L)[0]
+        log_prior = (-0.5 * np.einsum("sni,ij,snj->sn", Zs, Rinv, Zs) - 0.5 * logdetR
+                     - q / 2 * np.log(2 * np.pi))  # fmt: skip
+        parts = []
+        for mean, _, Linv, logdet in comps:
+            y = np.einsum("nij,snj->sni", Linv, Zs - mean[None])
+            parts.append(const - logdet[None]
+                         - (DF + q) / 2 * np.log1p(np.sum(y**2, axis=2) / DF))  # fmt: skip
+        parts.append(log_prior)
+        log_q = logsumexp(np.stack(parts) + np.log(share)[:, None, None], axis=0)
+        logw[a : a + CHUNK] = -L / 2 + log_prior - log_q
+    return Zs_all, np.where(np.isfinite(logw), logw, -np.inf)
 
 
 # ----------------------------------------------------------------------------- the fit
@@ -549,8 +593,11 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
     ses = np.full(Rn, np.nan)
     ess_min = np.full(Rn, np.nan)
     ess_units = []
-    for r in range(Rn):
-        v, se, ess = importance_m2ll(eng, state["X"][r], means[r], covs[r], samples)
+    for r in range(Rn):  # proposals: the chains, and each unit's mode and FOCE-I curvature
+        u_r = obj._u(state["X"][r])
+        modes_r = obj.search(u_r, means[r])
+        lap = (modes_r, np.linalg.inv(obj.curvature(u_r, modes_r)))
+        v, se, ess = importance_m2ll(eng, state["X"][r], [lap, (means[r], covs[r])], samples)
         final[r], ses[r], ess_min[r] = v, se, float(np.min(ess))
         ess_units.append(ess)
     timing["importance sampling"] = time.perf_counter() - t1
