@@ -1,0 +1,105 @@
+# method saem
+
+A population fit by stochastic approximation EM (SAEM), as in Monolix: parameters that vary
+between units, estimated from Markov chains of each unit's values instead of the Laplace
+approximation. The −2LL is computed afterwards by importance sampling, so it is exact up to
+a Monte Carlo error that is reported.
+
+```text
+method saem
+```
+
+The problem text is the same as for [`laplace`](laplace.md); only the method line changes.
+SAEM needs no derivatives of the model, and its cost does not grow with the square of the
+number of varying parameters. It is the method for problems where FOCE-I stops at a poor
+optimum: sparse data, many random effects, sloppy QSP models. On small, well-determined
+problems `laplace` reaches the same estimates faster (theophylline: 8 s against about 90 s).
+
+## Options
+
+On the method line, as for `nuts`:
+
+| Option | Default | |
+|---|---|---|
+| `explore` | 300 | iterations of the exploration (step 1); extended by 100 at a time, to 3 times, while a population value still drifts |
+| `smooth` | 200 | iterations of the smoothing (step 1/k) |
+| `replicates` | 3 | independent runs from dispersed starts, in the same batched runs |
+| `chains` | ceil(50 / units) | chains per unit |
+| `samples` | 1000 | importance-sampling draws per unit for the −2LL |
+
+`options seed=` sets the random numbers; `options starts=` is refused (the replicates take
+its place).
+
+## What it fits
+
+Each varying parameter is normal on a transformed scale: a `normal` on its own scale, a
+`lognormal` on the log scale, a `logitnormal` on the logit scale. With \(\phi_i\) a unit's
+values on those scales,
+
+$$
+\phi_i = m_i + s_i \circ z_i, \qquad z_i \sim N(0, R),
+$$
+
+with \(m_i\) the typical values (formulas of estimates and covariates allowed:
+`median=CL_pop*(WT/70)^0.75`), \(s_i\) the spreads and \(R\) the correlation matrix of the
+`correlate` lines. Exponential and Weibull distributions between units are refused (use
+`laplace`), as is a distribution whose arguments read another varying parameter, and written
+priors.
+
+## Each iteration
+
+1. **Simulation.** Markov chains on each unit's scores at the current population values,
+   with Monolix's kernels: two proposals drawn from the distribution between units, two
+   random-walk proposals on all the scores (step adapted to 40 % acceptance), one random walk
+   per score. Every chain of every replicate is in one batched run of the units per proposal.
+2. **Stochastic approximation** of each unit's mean of \(\phi_i\) and of
+   \(\phi_i\phi_i^\top\) over its chains, with step 1 during the exploration and \(1/k\)
+   during the smoothing.
+3. **Maximization.** The typical values, spreads, covariate coefficients and correlations
+   that maximize the expected log-density of the \(\phi_i\) given those statistics: exact
+   (a few Newton steps of a function that needs no run). The error parameters: the values
+   that minimize −2LL at the chains' predictions (again no run), approached by the same step.
+   Quantities that the model reads directly (one value for all units): a Newton step on the
+   chains' −2LL by central differences (one run per quantity), scaled by the step.
+
+During the exploration a spread or an error SD falls by at most 5 % per iteration
+(simulated annealing), so the chains explore before the population values settle.
+
+## Results
+
+- **−2LL by importance sampling.** At the estimates of each replicate, chains run at fixed
+  population values give each unit's conditional mean and covariance of its scores; a
+  multivariate t proposal (5 degrees of freedom) there gives \(p(y_i)\) by `samples` draws.
+  `result.m2ll` is labelled as such, with `result.m2ll_se` (Monte Carlo SE) and `result.ess`
+  (the lowest effective sample size among the units). The printout also gives FOCE-I's −2LL
+  at the same estimates (`result.foce_m2ll`).
+- **The reported fit** is the replicate with the lowest −2LL. `result.starts` (one row per
+  replicate) has each replicate's estimates, −2LL, its SE and lowest ESS.
+- **Standard errors** from FOCE-I's curvature at the SAEM estimates, labelled as such in the
+  printout.
+- **Individual values:** `result.individual()` at the conditional modes (as `laplace`),
+  `result.individual(kind="mean")` at the conditional means from the chains.
+- `result.trace` and `result.plot_trace()`: each population value by iteration, one line
+  per replicate (the trace's −2LL column is the chains' −2LL of the complete data).
+- `result.profile()` is not available after `saem`: refit with `laplace` from the SAEM
+  estimates and profile that fit.
+
+The [doctor](../guide/doctor.md) checks that the replicates agree within the standard
+errors, warns when a unit's effective sample size is below 50, and reports the gap between
+FOCE-I's −2LL and the exact one.
+
+## The exact −2LL after laplace
+
+`result.exact_m2ll(samples=1000)` after a `laplace` fit gives the −2LL at its estimates by the
+same importance sampling, with the proposal at each unit's conditional mode and FOCE-I's
+curvature: `(value, SE, lowest ESS)`. The doctor then reports how far FOCE-I's −2LL is from
+it. On theophylline: FOCE-I 353.98, exact 355.50 ± 0.07 (NONMEM's IMP at the same estimates,
+355.47 ± 0.04).
+
+## Validation
+
+- **Linear model** (tests): where the likelihood is known in closed form, SAEM's estimates are
+  within half a standard error of the maximum, and its −2LL within 3 Monte Carlo SE of the
+  exact one.
+- **Theophylline** (12 units): ka 1.61, CL 0.0396, ke 0.0852 (FOCE-I 1.62, 0.0395, 0.0850);
+  −2LL 355.51 ± 0.07, as NONMEM's IMP.

@@ -579,10 +579,48 @@ class Result:
             params.append(dataclasses.replace(p, value=new))
         return tq.Model.from_ir(dataclasses.replace(ir, params=tuple(params)))
 
-    def individual(self) -> pd.DataFrame:
-        """Each unit's normal scores (conditional modes, NONMEM's EBEs) and its values of
-        the varying quantities and the model parameters the fit sets."""
+    def exact_m2ll(self, samples: int = 1000, seed: int = 7):
+        """-2LL at the estimates by importance sampling, with its Monte Carlo standard error
+        and the lowest effective sample size of a unit: ``(value, SE, ESS)``. After method
+        laplace: per unit a multivariate t proposal at the conditional mode with FOCE-I's
+        curvature; ``result.doctor()`` then compares it with FOCE-I's -2LL. After method saem:
+        its own -2LL (already by importance sampling)."""
+        if self.method == "saem":
+            return self.m2ll, self.m2ll_se, self.ess
         if self.method != "laplace":
+            raise ValueError("exact_m2ll is for parameters that vary between units (method "
+                             "laplace or saem); here -2LL is already exact.")  # fmt: skip
+        from .saem import Runs, importance_m2ll
+
+        obj = self.objective
+        u = obj._u(np.asarray(self.x, float))
+        H = obj.curvature(u, self.modes)
+        cov = np.linalg.inv(H)
+        value, se, ess = importance_m2ll(Runs(obj), self.x, np.asarray(self.modes), cov,
+                                         samples, seed)  # fmt: skip
+        self.exact = (value, se, float(np.min(ess)))
+        self.ess_units = ess
+        if getattr(self, "_doctor", None) is not None:  # add the comparison to its findings
+            from .doctor import Doctor, _exact
+
+            kept = [f for f in self._doctor.findings if f.check != "FOCE-I approximation"]
+            self._doctor = Doctor(kept + _exact(self), quick=self._doctor.quick)
+        return self.exact
+
+    def individual(self, kind: str = "mode") -> pd.DataFrame:
+        """Each unit's normal scores and its values of the varying quantities and the model
+        parameters the fit sets: at the conditional modes (``kind="mode"``, NONMEM's EBEs)
+        or, after method saem, at the conditional means from its chains (``kind="mean"``)."""
+        if kind not in ("mode", "mean"):
+            raise ValueError(f"individual: kind is 'mode' or 'mean', got {kind!r}.")
+        if kind == "mean":
+            if self.method != "saem":
+                raise ValueError(
+                    "individual(kind='mean'): the conditional means come from "
+                    "the chains of method saem; after laplace, kind='mode'."
+                )
+            return self.objective.individual(self.x, self.conditional_means)
+        if self.method not in ("laplace", "saem"):
             raise ValueError(
                 "individual values are for parameters that vary between units (method "
                 "laplace); here one set of values fits every unit (result.tables() has each "
@@ -741,16 +779,30 @@ class Result:
         v = self.starts["-2LL"].to_numpy()
         return int(np.sum(np.isfinite(v) & (v <= np.nanmin(v) + 0.1)))
 
+    def _runs_line(self) -> str:
+        if self.method == "saem":
+            s = self.saem
+            v = self.starts["-2LL"].to_numpy()
+            spread = np.nanmax(v) - np.nanmin(v) if np.isfinite(v).any() else float("nan")
+            return (f"replicates: {s['replicates']} (-2LL spread {spread:.2f}); chains per unit "
+                    f"{s['chains']}; iterations {s['explore']} + {s['smooth']}; lowest ESS "
+                    f"{self.ess:.0f}; {self.seconds:.0f} s")  # fmt: skip
+        return (f"starts: {len(self.starts)}; {self.reached} at the best fit (within 0.1); "
+                f"redrawn {self.redrawn}; failed runs during the fit {self.failed_runs}; "
+                f"{self.seconds:.0f} s")  # fmt: skip
+
     def __repr__(self) -> str:
         units = ""
-        if self.method == "laplace":
+        if self.method in ("laplace", "saem"):
             units = f", {self.objective.n} units"
+        m2ll = f"{self.m2ll:.4f}"
+        if self.method == "saem":
+            m2ll = (f"{self.m2ll:.2f} \u00b1 {self.m2ll_se:.2f} (importance sampling; FOCE-I "
+                    f"{self.foce_m2ll:.2f})")  # fmt: skip
         lines = [
             f"{self.problem.name}: method {self.method} ({self.optimizer}), {self.status}; "
-            f"-2LL {self.m2ll:.4f} ({self.n_observations} measurements{units})",
-            f"starts: {len(self.starts)}; {self.reached} at the best fit (within 0.1); "
-            f"redrawn {self.redrawn}; failed runs during the fit {self.failed_runs}; "
-            f"{self.seconds:.0f} s",
+            f"-2LL {m2ll} ({self.n_observations} measurements{units})",
+            self._runs_line(),
             "",
             f"{'quantity':<22}{'estimate':>12}{'SE':>11}{'RSE %':>7}   {'95 % CI':<22}  also",
         ]
@@ -767,7 +819,9 @@ class Result:
         status = getattr(self, "covariance_status", "ok")
         if status != "ok":
             lines += ["", f"standard errors {status}."]
-        if self.method == "laplace":
+        elif getattr(self, "se_from", None):
+            lines += ["", f"standard errors from {self.se_from}."]
+        if self.method in ("laplace", "saem"):
             sh = ", ".join(f"{k} {100 * v:.1f} %" for k, v in self.shrinkage.items())
             lines += ["", f"shrinkage (1 - SD of the units' scores): {sh}"]
         lines += [f"note: {t}" for t in getattr(self, "notes", [])]

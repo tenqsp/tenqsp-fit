@@ -143,8 +143,23 @@ values:
 2     3  0.545603  0.141746  2.317006  0.040494  0.084964
 ```
 
-After `method optimize` there are no per-unit values: one set fits all, and
-`result.individual()` says so.
+After `method saem`, `result.individual(kind="mean")` gives the conditional means from its
+chains instead of the modes. After `method optimize` there are no per-unit values: one set
+fits all, and `result.individual()` says so.
+
+## The exact −2LL
+
+FOCE-I's −2LL is an approximation. `result.exact_m2ll()` after `method laplace` computes the
+−2LL at the estimates by importance sampling around each unit's conditional mode, with its
+Monte Carlo standard error and the lowest effective sample size of a unit:
+
+```text
+(355.50, 0.071, 862)
+```
+
+The doctor then reports the gap to FOCE-I's −2LL (theophylline: FOCE-I is 1.5 lower). Compare
+models by −2LL computed the same way. `method saem` reports this −2LL itself (see
+[SAEM](../methods/saem.md)).
 
 ## NONMEM-style tables
 

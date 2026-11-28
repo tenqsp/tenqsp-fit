@@ -428,6 +428,17 @@ class Laplace:
         """The units' conditional modes at x: (units, varying parameters), normal scores."""
         return self.evaluate(self._u(x), Z0, gradient=False)[1]
 
+    def curvature(self, u, Z) -> np.ndarray:
+        """Each unit's FOCE-I curvature H (units, q, q) at u (estimation scale), from Z
+        refined to the conditional modes: the Hessian of g, so H^-1 approximates the
+        covariance of the unit's scores given its data."""
+        if not hasattr(self, "_curvature_jit"):
+            cond = self._cond
+            fn = jax.jit(cond._tolerant(lambda u, Z: self._modes(to_x(u, self.scales), Z)[2]))
+            self._curvature_jit = lambda u, Z: fn(u, Z, tol=cond._tol0)
+        u = jnp.asarray(u, dtype=jnp.float64)
+        return np.asarray(self._curvature_jit(u, jnp.asarray(Z, dtype=jnp.float64)))
+
     def individual(self, x, Z=None) -> pd.DataFrame:
         """Each unit's normal scores and values: the varying quantities and the model
         parameters the fit sets, at x and the modes Z."""

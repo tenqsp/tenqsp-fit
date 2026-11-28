@@ -60,6 +60,7 @@ WEAK_RANGE = 0.5  # within bounds: a 95 % interval covering more than this part 
 WEAK_RSE = 50.0  # others: RSE % above this
 PARTNER = 0.9  # |correlation| that names a partner
 OPTIMA_GAP = 0.1  # -2LL apart: different optima
+LOW_ESS = 50  # importance sampling: a unit with fewer effective draws is uncertain
 SPREAD_ZERO = 0.01  # a spread (sd, sdlog, cv, sdlogit) below this; a var below its square
 SHRINKAGE = 0.30
 FAILED_SHARE = 0.01  # failed runs above this share of the fit's runs: a warning
@@ -136,6 +137,7 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
     say = say or (lambda text: None)
     out: list[Finding] = []
     nuts = result.method == "nuts"
+    saem = result.method == "saem"
     if result.status == "stopped":
         by = getattr(result, "stopped_by", None)
         out.append(Finding("stopped", "note", "the fit was stopped before it ended"
@@ -148,7 +150,8 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
     else:
         out += _converged(result)
         out += _determination(result)
-        out += _optima(result)
+        out += _replicates(result) if saem else _optima(result)
+        out += _exact(result)
         out += _bounds(result)
         out += _spreads(result)
         out += _shrinkage(result)
@@ -159,6 +162,15 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
     if quick:
         out.append(Finding("tolerance and gradient checks", "note", "left out "
                            "(options checks=quick)."))  # fmt: skip
+    elif saem:
+        out.append(
+            Finding(
+                "tolerance and gradient checks",
+                "note",
+                "not done for method saem, "
+                "which uses no gradient; the replicates' agreement checks the fit.",
+            )
+        )
     elif result.status != "stopped":
         try:
             say("checking the fit: the solver tolerance and the gradients ...")
@@ -411,6 +423,78 @@ def _optima(result) -> list[Finding]:
         "the fits in result.starts.",
         {"optima": [float(g[0]) for g in groups], "starts": [len(g) for g in groups]},
     )]  # fmt: skip
+
+
+def _replicates(result) -> list[Finding]:
+    """method saem: do the replicates agree (within the standard errors), is the
+    importance-sampling -2LL precise (each unit's effective sample size)?"""
+    out = []
+    tab = result.starts
+    names = list(result.names)
+    se = np.asarray(getattr(result, "se", np.full(len(names), np.nan)), float)
+    vals = tab[names].to_numpy(float)
+    if len(tab) > 1:
+        spread = vals.max(0) - vals.min(0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratio = spread / se
+        bad = [(names[i], float(ratio[i])) for i in np.argsort(-ratio)
+               if np.isfinite(ratio[i]) and ratio[i] > 1]  # fmt: skip
+        v = tab["-2LL"].to_numpy(float)
+        d = float(np.nanmax(v) - np.nanmin(v))
+        ev = {"spread / SE": {n: float(r) for n, r in zip(names, ratio, strict=True)},
+              "-2LL spread": d}  # fmt: skip
+        if bad:
+            which = ", ".join(f"{n} ({r:.1f} SE)" for n, r in bad[:4])
+            out.append(Finding(
+                "replicates", "warning",
+                f"the {len(tab)} replicates disagree by more than a standard error: {which}; "
+                f"their -2LL differ by up to {d:.2f}. The one with the lowest -2LL is reported.",
+                "run longer (method saem explore=600 smooth=400) or more replicates; a "
+                "quantity that stays apart may not be determined by the data (result.profile "
+                "is not available after saem: refit with method laplace and profile it).",
+                ev))  # fmt: skip
+        else:
+            out.append(
+                Finding(
+                    "replicates",
+                    "note",
+                    f"the {len(tab)} replicates agree within "
+                    f"the standard errors; -2LL within {d:.2f}.",
+                    evidence=ev,
+                )
+            )
+    ess = np.asarray(getattr(result, "ess_units", []), float)
+    if ess.size and np.nanmin(ess) < LOW_ESS:
+        low = int(np.sum(ess < LOW_ESS))
+        out.append(Finding(
+            "importance sampling", "warning",
+            f"the -2LL by importance sampling is uncertain for {low} unit(s) (effective sample "
+            f"size below {LOW_ESS}, lowest {np.nanmin(ess):.0f}); its SE "
+            f"{result.m2ll_se:.2f} may understate the error.",
+            "more draws (method saem samples=4000); compare models by differences larger "
+            "than a few SE.", {"ESS": [float(e) for e in ess]}))  # fmt: skip
+    return out
+
+
+def _exact(result) -> list[Finding]:
+    """FOCE-I against the exact -2LL by importance sampling, when there is one."""
+    if result.method == "saem":
+        exact, se, foce = result.m2ll, result.m2ll_se, result.foce_m2ll
+    elif getattr(result, "exact", None) is not None:
+        exact, se, _ = result.exact
+        foce = result.m2ll
+    else:
+        return []
+    gap = foce - exact
+    ev = {"FOCE-I": float(foce), "importance sampling": float(exact), "SE": float(se)}
+    text = (f"FOCE-I's -2LL at these estimates is {foce:.2f}, the exact one (importance "
+            f"sampling) {exact:.2f} \u00b1 {se:.2f}")  # fmt: skip
+    if abs(gap) > 3 * se + 1:
+        return [Finding("FOCE-I approximation", "note",
+                        f"{text}: FOCE-I is off by {gap:+.2f} here.",
+                        "compare models by the exact -2LL (both fitted the same way), not by "
+                        "FOCE-I's against an exact one.", ev)]  # fmt: skip
+    return [Finding("FOCE-I approximation", "note", f"{text}: they agree.", evidence=ev)]
 
 
 def _bounds(result) -> list[Finding]:

@@ -14,7 +14,7 @@ __all__ = ["fit"]
 
 def fit(problem, *, method: str | None = None, progress: str | None = None):
     """Fit ``problem``: ``result = tf.fit(problem)``. ``method`` overrides the problem's
-    (``"optimize"``, ``"laplace"``, ``"nuts"``); ``progress``
+    (``"optimize"``, ``"laplace"``, ``"saem"``, ``"nuts"``); ``progress``
     (``"text"``, ``"plot"`` or ``"none"``) the problem's ``options progress`` (default: the
     live plot in a notebook, the text elsewhere). Returns a ``Result``; the doctor's
     findings (``result.doctor()``) end its printout."""
@@ -46,8 +46,8 @@ def _fit(problem, *, method=None, progress=None, with_se: bool = True):
             f"method optimize fits one set of parameters, but {', '.join(varying)} vary "
             "between units; use method laplace."
         )
-    if name == "laplace" and not varying:
-        raise ValueError("method laplace is for parameters that vary between units, and none "
+    if name in ("laplace", "saem") and not varying:
+        raise ValueError(f"method {name} is for parameters that vary between units, and none "
                          "does; use method optimize.")  # fmt: skip
     if name == "nuts":
         from .nuts import fit_nuts
@@ -59,6 +59,13 @@ def _fit(problem, *, method=None, progress=None, with_se: bool = True):
         from .laplace import Laplace, fit_laplace
 
         return fit_laplace(problem, Laplace(problem), progress=progress, with_se=with_se)
+    if name == "saem":
+        from .laplace import Laplace
+        from .saem import fit_saem
+
+        if method is not None and method != problem._method.name:
+            problem = _with_method(problem, "saem")
+        return fit_saem(problem, Laplace(problem), progress=progress, with_se=with_se)
     if name != "optimize":
         raise NotImplementedError(f"method {name} is not available yet.")
     from .optimize import fit_optimize

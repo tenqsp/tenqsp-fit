@@ -77,6 +77,7 @@ nav:
   - Methods:
       - optimize: methods/optimize.md
       - laplace: methods/laplace.md
+      - saem: methods/saem.md
       - nuts: methods/nuts.md
   - Not yet: not-yet.md
   - Decision records:
