@@ -13,7 +13,7 @@ The problem text is the same as for [`laplace`](laplace.md); only the method lin
 SAEM needs no derivatives of the model, and its cost does not grow with the square of the
 number of varying parameters. It is the method for problems where FOCE-I stops at a poor
 optimum: sparse data, many random effects, sloppy QSP models. On small, well-determined
-problems `laplace` reaches the same estimates faster (theophylline: 8 s against about 90 s).
+problems `laplace` reaches the same estimates faster (theophylline: 8 s against about 70 s).
 
 ## Options
 
@@ -21,8 +21,8 @@ On the method line, as for `nuts`:
 
 | Option | Default | |
 |---|---|---|
-| `explore` | 300 | iterations of the exploration (step 1); extended by 100 at a time, to 3 times, while a population value still drifts |
-| `smooth` | 200 | iterations of the smoothing (step 1/k) |
+| `explore` | 150 | iterations of the exploration (step 1); extended by 100 at a time, to 3 times, while a population value still drifts |
+| `smooth` | 100 | iterations of the smoothing (step 1/k) |
 | `replicates` | 3 | independent runs from dispersed starts, in the same batched runs |
 | `chains` | ceil(50 / units) | chains per unit |
 | `samples` | 1000 | importance-sampling draws per unit for the −2LL |
@@ -51,7 +51,11 @@ priors.
 1. **Simulation.** Markov chains on each unit's scores at the current population values,
    with Monolix's kernels: two proposals drawn from the distribution between units, two
    random-walk proposals on all the scores (step adapted to 40 % acceptance), one random walk
-   per score. Every chain of every replicate is in one batched run of the units per proposal.
+   per score; and, as in f-SAEM, one proposal drawn from each unit's Laplace approximation
+   (a normal at its conditional mode with FOCE-I's curvature, refreshed every 10 iterations
+   from the last modes), which reaches a unit's likelihood in one step where random walks
+   would take many. Every chain of every replicate is in one batched run of the units per
+   proposal.
 2. **Stochastic approximation** of each unit's mean of \(\phi_i\) and of
    \(\phi_i\phi_i^\top\) over its chains, with step 1 during the exploration and \(1/k\)
    during the smoothing.

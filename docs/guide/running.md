@@ -84,7 +84,7 @@ or in Python, `problem.options(starts=4, seed=1, rtol=1e-8)`. Every option and i
 
 `method nuts` has its own options on the method line: `method nuts chains=4 warmup=1000
 samples=1000 target_accept=0.9` (those are the defaults; see [NUTS](../methods/nuts.md)), and
-so has `method saem`: `method saem explore=300 smooth=200 replicates=3 samples=1000` (see
+so has `method saem`: `method saem explore=150 smooth=100 replicates=3 samples=1000` (see
 [SAEM](../methods/saem.md)).
 
 `problem.summary()` lists the options, written or default:

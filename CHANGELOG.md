@@ -17,7 +17,10 @@ versioning; `0.x` releases may change the API.
   `samples`. The −2LL by importance sampling (`result.m2ll` with `result.m2ll_se` and the
   lowest effective sample size), standard errors from FOCE-I's curvature at the estimates,
   conditional means (`result.individual(kind="mean")`). No profile after saem (refit with
-  laplace). Theophylline: the estimates of FOCE-I, −2LL 355.36 ± 0.10 (NONMEM's IMP 355.47).
+  laplace). As f-SAEM, a proposal from each unit's Laplace approximation (mode and FOCE-I
+  curvature) joins Monolix's kernels, so 150 + 100 iterations suffice by default (1.5–1.6×
+  faster than 300 + 200 without it, replicates closer). Theophylline: the estimates of
+  FOCE-I, −2LL 355.36 ± 0.10 (NONMEM's IMP 355.47).
 - **`result.exact_m2ll()`** after `laplace`: the −2LL at the estimates by importance
   sampling (a defensive mixture around the conditional modes with FOCE-I's curvature,
   adapted twice to its own weighted draws, as NONMEM's IMP), with its Monte Carlo SE;
