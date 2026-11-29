@@ -6,6 +6,22 @@ versioning; `0.x` releases may change the API.
 ## [Unreleased]
 
 ### Added
+- **`method saem`**: population fits by stochastic approximation EM, as Monolix, with the
+  same problem text as `laplace` (normal, lognormal and logitnormal parameters between
+  units; covariate formulas; correlations). Markov chains of every unit's values, all chains
+  of all replicates in one batched run per proposal; the distributions between units by an
+  exact M step, the error parameters by an M step at the chains' predictions, the quantities
+  the model reads by a Newton step from differences. Exploration extended while the traces
+  drift; 3 replicates from dispersed starts by default, their agreement checked by the
+  doctor. Options on the method line: `explore`, `smooth`, `replicates`, `chains`,
+  `samples`. The −2LL by importance sampling (`result.m2ll` with `result.m2ll_se` and the
+  lowest effective sample size), standard errors from FOCE-I's curvature at the estimates,
+  conditional means (`result.individual(kind="mean")`). No profile after saem (refit with
+  laplace). Theophylline: the estimates of FOCE-I, −2LL 355.36 ± 0.10 (NONMEM's IMP 355.47).
+- **`result.exact_m2ll()`** after `laplace`: the −2LL at the estimates by importance
+  sampling (a defensive mixture around the conditional modes with FOCE-I's curvature,
+  adapted twice to its own weighted draws, as NONMEM's IMP), with its Monte Carlo SE;
+  the doctor then reports FOCE-I's gap to it (theophylline: FOCE-I 1.5 lower).
 - **`result.plot_corner()`** after `nuts`: the posterior as a corner plot (histograms on the
   diagonal; each pair's draws with 39 % and 86 % contours; the posterior medians and,
   with `mark=`, other values marked; log axes for log-scale quantities).

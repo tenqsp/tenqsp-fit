@@ -42,10 +42,14 @@ _SLICE = re.compile(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[([^\]]*)\])?\s*")  # C[
 METHODS = {
     "optimize": ("one set of parameters: least squares or maximum likelihood", ()),
     "laplace": ("population, FOCE-I", ()),
+    "saem": ("population, SAEM", ("explore", "smooth", "replicates", "chains", "samples")),
     "nuts": ("Bayesian, NUTS sampling", ("chains", "warmup", "samples", "target_accept")),
 }
 # a method's options with their defaults (printed in the summary)
-METHOD_DEFAULTS = {"nuts": {"chains": 4, "warmup": 1000, "samples": 1000, "target_accept": 0.9}}
+METHOD_DEFAULTS = {
+    "nuts": {"chains": 4, "warmup": 1000, "samples": 1000, "target_accept": 0.9},
+    "saem": {"explore": 300, "smooth": 200, "replicates": 3, "samples": 1000},
+}
 CONSTANTS = {"e": "exp(1)"}  # names users may expect (TenQSP knows pi, not e)
 # options with their defaults (printed in the summary; rule: no silent defaults)
 OPTIONS = {"rtol": 1e-6, "atol": None, "starts": 1, "seed": 0, "maxiter": None, "progress": None,
@@ -909,7 +913,9 @@ class Problem:
 
     def method(self, name: str, **options) -> None:
         """How to fit: ``"optimize"`` (one set of parameters), ``"laplace"`` (parameters that
-        vary between units; FOCE-I), ``"nuts"`` (Bayesian; options ``chains``, ``samples``,
+        vary between units; FOCE-I), ``"saem"`` (the same by SAEM, -2LL by importance
+        sampling; options ``explore``, ``smooth``, ``replicates``, ``chains``, ``samples``:
+        see docs/methods/saem.md), ``"nuts"`` (Bayesian; options ``chains``, ``samples``,
         ``warmup``, ``target_accept``: the acceptance rate warmup tunes the step size to, 0.9 by
         default; higher means smaller steps, slower and with fewer divergences)."""
         if name not in METHODS:
@@ -1210,7 +1216,7 @@ class Problem:
                         )
         written = {_key(e.lhs) for e in self._likelihoods}
         method = self._method.name if self._method is not None else None
-        if self._likelihoods and varying and method in ("laplace", "nuts"):
+        if self._likelihoods and varying and method in ("laplace", "saem", "nuts"):
             add(
                 self._likelihoods[0],
                 f"a written likelihood with parameters that vary between units (method "
@@ -1294,12 +1300,30 @@ class Problem:
                 "method optimize fits one set of parameters, but "
                 f"{', '.join(varying)} vary between units; use method laplace (or nuts).",
             )
-        elif self._method.name == "laplace" and not varying:
+        elif self._method.name in ("laplace", "saem") and not varying:
             add(
                 self._method,
-                "method laplace is for parameters that vary between units, and "
+                f"method {self._method.name} is for parameters that vary between units, and "
                 "none does; use method optimize.",
             )
+        elif self._method.name == "saem":
+            from .saem import refusal
+
+            why = refusal(self)
+            if why:
+                add(self._method, why)
+            if self._priors:
+                add(
+                    self._priors[0],
+                    "method saem does not use priors yet; use method laplace "
+                    "(the posterior mode) or nuts.",
+                )
+            if self._options.get("starts", 1) != 1:
+                add(
+                    None,
+                    "options starts: method saem runs replicates instead (method saem "
+                    "replicates=3).",
+                )
         if not self.estimated():
             out.append("nothing is estimated; add an estimate line.")
         return out
@@ -1850,7 +1874,7 @@ class Problem:
             )
         est = self.estimated()
         row("estimated", f"{len(est)}: " + " ".join(est))
-        if self._method.name in ("optimize", "laplace"):
+        if self._method.name in ("optimize", "laplace", "saem"):
             from .optimize import fit_scales, scale_text
 
             names, x0, bounds = self._starts()

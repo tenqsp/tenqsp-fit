@@ -26,6 +26,11 @@ def held_fitter(result, j: int):
         return _laplace(result, j)
     if result.method == "optimize":
         return _optimize(result, j)
+    if result.method == "saem":
+        raise NotImplementedError(
+            "profile: not available after method saem; refit with method laplace (from the "
+            "SAEM estimates: problem.estimate(...) or method='laplace') and profile that fit."
+        )
     raise NotImplementedError(f"profile: not available after method {result.method}.")
 
 
