@@ -48,7 +48,7 @@ METHODS = {
 # a method's options with their defaults (printed in the summary)
 METHOD_DEFAULTS = {
     "nuts": {"chains": 4, "warmup": 1000, "samples": 1000, "target_accept": 0.9},
-    "saem": {"explore": 300, "smooth": 200, "replicates": 3, "samples": 1000},
+    "saem": {"explore": 150, "smooth": 100, "replicates": 3, "samples": 1000},
 }
 CONSTANTS = {"e": "exp(1)"}  # names users may expect (TenQSP knows pi, not e)
 # options with their defaults (printed in the summary; rule: no silent defaults)

@@ -72,9 +72,10 @@ __all__ = ["importance_m2ll"]
 
 # the transformed scale on which each distribution is normal
 GAUSSIAN = {"normal": "identity", "lognormal": "log", "logitnormal": "logit"}
-DEFAULTS = {"explore": 300, "smooth": 200, "replicates": 3, "samples": 1000}
+DEFAULTS = {"explore": 150, "smooth": 100, "replicates": 3, "samples": 1000}
 CHAINS_IN_ALL = 50  # chains per unit: ceil(50 / units), as Monolix
-KERNELS = (2, 2, 1)  # from the prior, random walk on all scores, one per score
+KERNELS = (2, 2, 1, 1)  # from the prior, random walk on all, one per score, Laplace
+REFRESH = 10  # iterations between updates of the Laplace proposal (modes, curvature)
 ACCEPT = 0.4  # the random walks' target acceptance
 ANNEAL = 0.95  # during the exploration a spread falls by at most 5 % per iteration
 NEWTON_STEPS = 4  # per M step (warm-started from the last iterate)
@@ -256,9 +257,10 @@ class Engine(Runs):
         self._newton_prior = jax.jit(jax.vmap(_newton(q_prior, self.prior_idx)))
         self._newton_error = jax.jit(jax.vmap(_newton(q_error, self.err_idx)))
 
-        def sweep(X, Z, L, preds, scale, key):
+        def sweep(X, Z, L, preds, scale, key, M, Lh):
             """One MCMC iteration of every chain of every replicate at the population values
-            X: the kernels of KERNELS."""
+            X: the kernels of KERNELS. M (r, n, q), Lh (r, n, q, q): each unit's conditional
+            mode and the Cholesky factor of its FOCE-I covariance, the Laplace proposal."""
             R = jax.vmap(obj._R)(X)  # (r, q, q)
             C = jnp.linalg.cholesky(R)
             Rinv = jnp.linalg.inv(R)
@@ -295,9 +297,34 @@ class Engine(Runs):
                     e = jax.random.normal(next(keys), Z.shape[:-1])
                     Zp = state[0].at[..., k].add(scale * e)
                     state, _ = accept(state, Zp, -(quad(Zp) - quad(state[0])) / 2, next(keys))
+            if KERNELS[3]:
+                Lhinv = jnp.linalg.inv(Lh)  # (r, n, q, q)
+
+                def log_q(Z):  # the Laplace proposal's log-density, up to a constant
+                    y = jnp.einsum("rnij,rcnj->rcni", Lhinv, Z - M[:, None])
+                    return -0.5 * jnp.sum(y**2, axis=-1)
+
+            for _ in range(KERNELS[3]):  # independent: from each unit's Laplace approximation
+                e = jax.random.normal(next(keys), Z.shape)
+                Zp = M[:, None] + jnp.einsum("rnij,rcnj->rcni", Lh, e)
+                change = -(quad(Zp) - quad(state[0])) / 2 + log_q(state[0]) - log_q(Zp)
+                state, _ = accept(state, Zp, change, next(keys))
             return (*state, scale)
 
         self._sweep = jax.jit(cond._tolerant(sweep))
+
+        def laplace(X, Z0):  # (r, p), (r, n, q) -> each unit's mode and covariance factor
+            def one(x, Z0):
+                Zm, _, H, _ = obj._modes(x, Z0)
+                cov = jnp.linalg.inv(H) + 1e-8 * jnp.eye(q)
+                return Zm, jnp.linalg.cholesky(cov)
+
+            Zm, Lh = jax.vmap(one)(X, Z0)
+            ok = jnp.all(jnp.isfinite(Lh), axis=(-1, -2))
+            Lh = jnp.where(ok[..., None, None], Lh, jnp.eye(q))  # failed: a unit normal
+            return jnp.where(jnp.isfinite(Zm), Zm, 0.0), Lh
+
+        self._laplace = jax.jit(cond._tolerant(laplace))
         self.x_of = jax.jit(jax.vmap(lambda u: to_x(u, sc)))  # (b, p) -> (b, p)
 
         def phi_of(X, Z):
@@ -320,12 +347,17 @@ class Engine(Runs):
             return S1 + g * (s1 - S1), S2 + g * (s2 - S2)
 
         self.stats = jax.jit(stats)
-        self.runs_per_sweep = KERNELS[0] + KERNELS[1] + KERNELS[2] * q
+        self.runs_per_sweep = KERNELS[0] + KERNELS[1] + KERNELS[2] * q + KERNELS[3]
 
     # ------------------------------------------------------------------ steps
-    def sweep(self, X, Z, L, preds, scale, key):
+    def sweep(self, X, Z, L, preds, scale, key, M, Lh):
         self.runs += self.runs_per_sweep
-        return self._sweep(X, Z, L, preds, scale, key, tol=self.cond._tol0)
+        return self._sweep(X, Z, L, preds, scale, key, M, Lh, tol=self.cond._tol0)
+
+    def laplace(self, X, Z0):
+        """Each replicate's units' conditional modes (warm-started from Z0) and the Cholesky
+        factors of their FOCE-I covariance."""
+        return self._laplace(X, Z0, tol=self.cond._tol0)
 
     def phi_of(self, X, Z):  # (r, p), (r, c, n, q) -> phi
         return self._phi_of(X, Z)
@@ -501,6 +533,7 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
         scale = jnp.full((Rn, C, n), 0.5)
         Phi = eng.phi_of(Xj, Z)
         S1 = S2 = None
+        M = Lh = None
         trace_u = []
         k, total, explore = 0, K1 + K2, K1
         while k < total:
@@ -509,7 +542,9 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
             k += 1
             key, sub = jax.random.split(key)
             Z = eng.z_of(Xj, Phi)
-            Z, L, preds, scale = eng.sweep(Xj, Z, L, preds, scale, sub)
+            if (k - 1) % REFRESH == 0:  # the Laplace proposal, from the last modes
+                M, Lh = eng.laplace(Xj, jnp.mean(Z, axis=1) if M is None else M)
+            Z, L, preds, scale = eng.sweep(Xj, Z, L, preds, scale, sub, M, Lh)
             Phi = eng.phi_of(Xj, Z)
             g = 1.0 if k <= explore else 1.0 / (k - explore)
             if S1 is None:
@@ -556,7 +591,7 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
                     explore += EXTEND
                     total += EXTEND
         state.update(U=U, X=np.asarray(Xj), Phi=Phi, Z=eng.z_of(Xj, Phi), L=L, preds=preds,
-                     scale=scale, key=key, iterations=k, explore=explore)  # fmt: skip
+                     scale=scale, key=key, iterations=k, explore=explore, M=M)  # fmt: skip
         done[:] = True
 
     timing = {"setup": time.perf_counter() - t_start}
@@ -577,9 +612,10 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
     Xf = jnp.asarray(state["X"])
     Z, L, preds, scale, key = state["Z"], state["L"], state["preds"], state["scale"], state["key"]
     kept = []
+    M, Lh = eng.laplace(Xf, state["M"])
     for i in range(CONDITIONAL_SWEEPS):
         key, sub = jax.random.split(key)
-        Z, L, preds, scale = eng.sweep(Xf, Z, L, preds, scale, sub)
+        Z, L, preds, scale = eng.sweep(Xf, Z, L, preds, scale, sub, M, Lh)
         if i >= CONDITIONAL_BURN:
             kept.append(np.asarray(Z))
     Zs = np.concatenate(kept, axis=1)  # (r, samples, n, q)
