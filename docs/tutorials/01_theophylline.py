@@ -8,7 +8,7 @@
 # subject alone, `nlme` for the population):
 #
 # 1. one subject, by maximum likelihood (`method optimize`);
-# 2. the same subject by Bayesian sampling (`method nuts`), next to it;
+# 2. the same subject by Bayesian sampling (`method nuts`), next to it, with a corner plot;
 # 3. each subject alone, twelve fits;
 # 4. all twelve together, with ka and CL varying between subjects (`method laplace`), and
 #    what that changes for the subjects the data say least about.
@@ -141,6 +141,26 @@ for q in ["ka", "CL", "ke"]:
 for q in ml.index:  # wider intervals, every quantity
     assert post["CI 97.5 %"][q] - post["CI 2.5 %"][q] > ml["CI 97.5 %"][q] - ml["CI 2.5 %"][q]
 assert r1n.doctor().count("warning") == 0
+
+# %% [markdown]
+# The table gives each quantity alone. A corner plot shows the draws together: each
+# quantity's histogram on the diagonal and, below it, each pair's draws with the contours
+# that hold 39 % and 86 % of them. The black dot is the posterior median; `mark=` adds the
+# maximum-likelihood estimates as red crosses.
+
+# %%
+fig = r1n.plot_corner(mark=r1.estimates)
+plt.show()
+corr = r1n.draws[["ka", "CL", "ke"]].corr()
+print(corr.round(2))
+assert corr.loc["CL", "ke"] > 0.8
+
+# %% [markdown]
+# Two things show that the table hides. CL and ke lie along a narrow diagonal: the data
+# fix their ratio, the volume CL/ke that sets the peak height for a given dose, more
+# tightly than either one, so a high CL comes with a high ke. And the residual SD's
+# posterior leans to the right, with the maximum-likelihood value near its lower edge: the
+# bias low with few measurements described above.
 
 # %% [markdown]
 # ## 3. Each subject alone
@@ -282,7 +302,9 @@ assert set(["ID", "TIME", "DV", "PRED", "IPRED", "IWRES"]) <= set(sdtab.columns)
 # - The same model fitted three ways gives R's answers: `optimize` reproduces `nls` for every
 #   subject, and `laplace` agrees with `nlme` within the standard errors, at a −2LL as low.
 # - `nuts` puts ka, CL and ke where `optimize` does, with wider intervals that account for
-#   having only 11 measurements; it costs about two minutes for one subject.
+#   having only 11 measurements; it costs about two minutes for one subject. Its corner plot
+#   shows what the intervals alone do not: CL and ke move together, and the residual SD's
+#   posterior is skewed.
 # - A population fit keeps what each subject's data determine and fills in what they do not:
 #   subject 9's ka moves from 8.9 toward the typical value.
 #
