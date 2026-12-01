@@ -137,7 +137,8 @@ class Runs:
             return jnp.where(jnp.isfinite(L), L, jnp.inf), preds
 
         self._terms = jax.vmap(jax.vmap(terms, in_axes=(None, 0)), in_axes=(0, 0))
-        run = jax.jit(cond._tolerant(self._terms))
+        cond.values_only()  # the runs and sweeps are never differentiated
+        run = jax.jit(cond._tolerant(self._terms, values=True))
         self.runs = 0
 
         def F(X, Z):
@@ -311,7 +312,7 @@ class Engine(Runs):
                 state, _ = accept(state, Zp, change, next(keys))
             return (*state, scale)
 
-        self._sweep = jax.jit(cond._tolerant(sweep))
+        self._sweep = jax.jit(cond._tolerant(sweep, values=True))
 
         def laplace(X, Z0):  # (r, p), (r, n, q) -> each unit's mode and covariance factor
             def one(x, Z0):
