@@ -45,6 +45,15 @@ versioning; `0.x` releases may change the API.
   and `doctor()` reports a ragged profile, advising `profile()` over hand-made loops of fits
   from fixed starts, which can jump between branches of the likelihood.
 
+### Changed
+- **`saem` and the exact −2LL by importance sampling simulate without derivatives** where
+  nothing is differentiated (the Markov chains, the chains' −2LL, importance sampling): a
+  second batched function built with TenQSP's `derivatives=False`; the Laplace proposal
+  keeps the derivatives. With TenQSP's native backend from its next release, SAEM with the
+  default settings takes 32 s instead of 41 s on theophylline, 60 s instead of 69 s on
+  Friberg and 104 s instead of 137 s on warfarin; −2LL agrees within its standard error.
+  The first fit of a model structure also compiles the second function once.
+
 ### Fixed
 - **`method laplace` (FOCE-I) could report a −2LL too high when a unit's conditional density
   has more than one local mode**, as with a lag time (a sampling time on either side of

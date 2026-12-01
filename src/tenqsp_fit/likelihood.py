@@ -49,17 +49,19 @@ from .errors import ProblemError
 __all__ = ["Objective", "objective"]
 
 
-def _batch_function(sim, scenarios, wrt, backend):
+def _batch_function(sim, scenarios, wrt, backend, derivatives="auto"):
     """The units' batched simulation (``check=False``: the fit's own compiled functions run
     it first) and the backend it uses: TenQSP's native CPU solver (ADR 0011 of TenQSP) where
-    the model allows it and numba is installed, for ``auto``; JAX otherwise."""
+    the model allows it and numba is installed, for ``auto``; JAX otherwise.
+    ``derivatives=False``: values only, without the sensitivities (a few times faster)."""
+    kw = dict(wrt=wrt, check=False, derivatives=derivatives)
     if backend in ("auto", "native"):
         try:
-            return sim.function(scenarios, wrt=wrt, check=False, backend="native"), "native"
+            return sim.function(scenarios, backend="native", **kw), "native"
         except (ValueError, TypeError, NotImplementedError) as e:
             if backend == "native":
                 raise ValueError(f"options backend=native: {e}") from None
-    return sim.function(scenarios, wrt=wrt, check=False), "jax"
+    return sim.function(scenarios, **kw), "jax"
 
 
 ATOL = 1e-6  # TenQSP's default absolute tolerance
@@ -242,6 +244,8 @@ class Objective:
         self.max_steps = STEP_MAX
         self._tol0["max_steps"] = jnp.asarray(STEP_MAX, dtype=jnp.int64)
         self._tol = None
+        self._values_only = False  # the call being traced is not differentiated (``_tolerant``)
+        self._fs_values = None  # the units' simulation without derivatives (``values_only``)
         self._steps = None  # the steps of the run being traced (``_run``)
         self._wrt_arg = list(wrt) or [next(iter(m.params))]
         # check=False: the fit's own compiled functions run the units (a check at build time
@@ -333,8 +337,18 @@ class Objective:
         """The batched simulation at the units' model parameters ``P``, at the tolerances of
         the call being traced (the problem's outside ``_tolerant``). The run's steps are kept
         in ``_steps`` for the function being traced to return (``steps_of``)."""
-        out, self._steps = self._fs(P, **(self._tol or {}), with_steps=True)
+        # nothing differentiates this call: the solves without derivatives (``values_only``)
+        fs = self._fs_values if self._values_only and self._fs_values is not None else self._fs
+        out, self._steps = fs(P, **(self._tol or {}), with_steps=True)
         return out
+
+    def values_only(self) -> None:
+        """Build the units' simulation without derivatives, which calls traced with
+        ``_tolerant(..., values=True)`` use (built here, outside any trace)."""
+        if self._fs_values is None:
+            self._fs_values, _ = _batch_function(
+                self._sim, self._scenarios, self._wrt_arg, self.backend, derivatives=False
+            )
 
     def steps_of(self, fn):
         """``fn`` returning ``(its value, the most steps any unit's run took)``, for a
@@ -391,17 +405,20 @@ class Objective:
         self.max_steps = int(min(STEP_MAX, max(STEP_FLOOR, STEP_FACTOR * int(most))))
         self._tol0["max_steps"] = jnp.asarray(self.max_steps, dtype=jnp.int64)
 
-    def _tolerant(self, fn):
+    def _tolerant(self, fn, values: bool = False):
         """``fn`` with one more keyword input, ``tol`` ({"rtol": ..., "atol": ...} as
         arrays): every simulation inside runs at those tolerances. For ``jax.jit``: a call
-        at other tolerances reuses the compiled function."""
+        at other tolerances reuses the compiled function. ``values=True``: ``fn`` is never
+        differentiated, so its simulations run without derivatives (values agree with the
+        derivative-carrying runs to the solver's tolerance)."""
 
         def at(*args, tol):
-            before, self._tol = self._tol, tol
+            before = self._tol, self._values_only
+            self._tol, self._values_only = tol, values
             try:
                 return fn(*args)
             finally:
-                self._tol = before
+                self._tol, self._values_only = before
 
         return at
 
