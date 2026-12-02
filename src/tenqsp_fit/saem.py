@@ -50,6 +50,7 @@ import numpy as np
 from scipy.special import gammaln, logsumexp
 
 from .distributions import SPREADS
+from .laplace import INNER_MAXITER
 from .live import default_progress
 from .optimize import (
     NOT_ASKED,
@@ -75,7 +76,10 @@ GAUSSIAN = {"normal": "identity", "lognormal": "log", "logitnormal": "logit"}
 DEFAULTS = {"explore": 150, "smooth": 100, "replicates": 3, "samples": 1000}
 CHAINS_IN_ALL = 50  # chains per unit: ceil(50 / units), as Monolix
 KERNELS = (2, 2, 1, 1)  # from the prior, random walk on all, one per score, Laplace
-REFRESH = 10  # iterations between updates of the Laplace proposal (modes, curvature)
+REFRESH = 10  # iterations between updates of the Laplace proposal (modes, curvature) ...
+REFRESH_SMOOTH = 50  # ... and while smoothing, where the population values barely move
+PROPOSAL_STEPS = 4  # Fisher-scoring steps of an update from the last modes (a proposal
+# need not be exact: the acceptance step corrects it)
 ACCEPT = 0.4  # the random walks' target acceptance
 ANNEAL = 0.95  # during the exploration a spread falls by at most 5 % per iteration
 NEWTON_STEPS = 4  # per M step (warm-started from the last iterate)
@@ -314,9 +318,9 @@ class Engine(Runs):
 
         self._sweep = jax.jit(cond._tolerant(sweep, values=True))
 
-        def laplace(X, Z0):  # (r, p), (r, n, q) -> each unit's mode and covariance factor
+        def laplace(X, Z0, maxiter):  # (r, p), (r, n, q) -> the modes and covariance factors
             def one(x, Z0):
-                Zm, _, H, _ = obj._modes(x, Z0)
+                Zm, _, H, _ = obj._modes(x, Z0, maxiter=maxiter)
                 cov = jnp.linalg.inv(H) + 1e-8 * jnp.eye(q)
                 return Zm, jnp.linalg.cholesky(cov)
 
@@ -325,7 +329,7 @@ class Engine(Runs):
             Lh = jnp.where(ok[..., None, None], Lh, jnp.eye(q))  # failed: a unit normal
             return jnp.where(jnp.isfinite(Zm), Zm, 0.0), Lh
 
-        self._laplace = jax.jit(cond._tolerant(laplace))
+        self._laplace = jax.jit(cond._tolerant(laplace))  # one compilation for both limits
         self.x_of = jax.jit(jax.vmap(lambda u: to_x(u, sc)))  # (b, p) -> (b, p)
 
         def phi_of(X, Z):
@@ -355,10 +359,11 @@ class Engine(Runs):
         self.runs += self.runs_per_sweep
         return self._sweep(X, Z, L, preds, scale, key, M, Lh, tol=self.cond._tol0)
 
-    def laplace(self, X, Z0):
+    def laplace(self, X, Z0, quick=False):
         """Each replicate's units' conditional modes (warm-started from Z0) and the Cholesky
-        factors of their FOCE-I covariance."""
-        return self._laplace(X, Z0, tol=self.cond._tol0)
+        factors of their FOCE-I covariance; ``quick``: at most PROPOSAL_STEPS steps from Z0."""
+        steps = jnp.asarray(PROPOSAL_STEPS if quick else INNER_MAXITER)
+        return self._laplace(X, Z0, steps, tol=self.cond._tol0)
 
     def phi_of(self, X, Z):  # (r, p), (r, c, n, q) -> phi
         return self._phi_of(X, Z)
@@ -543,8 +548,10 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
             k += 1
             key, sub = jax.random.split(key)
             Z = eng.z_of(Xj, Phi)
-            if (k - 1) % REFRESH == 0:  # the Laplace proposal, from the last modes
-                M, Lh = eng.laplace(Xj, jnp.mean(Z, axis=1) if M is None else M)
+            if M is None:  # the Laplace proposal ...
+                M, Lh = eng.laplace(Xj, jnp.mean(Z, axis=1))
+            elif (k - 1) % (REFRESH if k <= explore else REFRESH_SMOOTH) == 0 or k == explore + 1:
+                M, Lh = eng.laplace(Xj, M, quick=True)  # ... updated from the last modes
             Z, L, preds, scale = eng.sweep(Xj, Z, L, preds, scale, sub, M, Lh)
             Phi = eng.phi_of(Xj, Z)
             g = 1.0 if k <= explore else 1.0 / (k - explore)
