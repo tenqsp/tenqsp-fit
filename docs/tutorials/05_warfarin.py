@@ -8,8 +8,9 @@
 #
 # 1. the data, and who is in it;
 # 2. the PK model, with a lag time, next to Monolix's estimates;
-# 3. sex on the volume, as Monolix;
-# 4. weight on the volume, and both together.
+# 3. the same fit as Monolix's: its method (SAEM) and its error model;
+# 4. sex on the volume, as Monolix;
+# 5. weight on the volume, and both together.
 
 # %%
 import matplotlib.pyplot as plt
@@ -24,6 +25,7 @@ data = pd.read_csv("../examples/warfarin.csv")
 REF = "../../validation/warfarin/"
 ref_base = pd.read_csv(REF + "reference_monolix_base.csv").set_index("parameter")
 ref_sex = pd.read_csv(REF + "reference_monolix_sex_on_V_CL.csv").set_index("parameter")
+MONOLIX_M2LL, MONOLIX_M2LL_SE = 657.36, 0.13  # the base model, by importance sampling
 print(data.head(6))
 
 # %% [markdown]
@@ -91,12 +93,13 @@ options progress=none
 """
 
 
-def fit(volume):
+def fit(volume, tail=TAIL):
     """The fit text: the lines common to every model here, and the volume's own lines."""
-    return tf.fit(tf.Problem.from_text(HEAD + volume + TAIL, model=model))
+    return tf.fit(tf.Problem.from_text(HEAD + volume + tail, model=model))
 
 
-base = fit("estimate V ~ lognormal(median=8, sdlog=0.2)\n")
+BASE_V = "estimate V ~ lognormal(median=8, sdlog=0.2)\n"
+base = fit(BASE_V)
 print(base)
 
 # %% [markdown]
@@ -127,13 +130,63 @@ assert (compare["difference / SE"].abs() < 1).all()
 
 # %% [markdown]
 # Every estimate agrees with Monolix's within one standard error of the difference (the two
-# standard errors combined), CL and V to 1 %. They
-# are not identical, for two reasons: Monolix estimates by SAEM and tenqsp-fit by FOCE-I
-# (`laplace`), and Monolix's error model here adds the two parts of the SD (`a + b·f`),
-# where tenqsp-fit's `combined` adds their squares. For the same reason the two −2LL are not
-# comparable. The absorption, ka and its spread, differs most, and is the least determined.
+# standard errors combined), CL and V to 1 %. They are not identical, for two reasons:
+# Monolix estimates by SAEM and this fit by FOCE-I (`laplace`), and Monolix's error model
+# here adds the two parts of the SD (`a + b·f`), where `combined` adds their squares. For
+# the same reasons the two −2LL are not comparable. The absorption, ka and its spread,
+# differs most, and is the least determined.
 #
-# ## 3. Sex on the volume
+# ## 3. The same fit as Monolix's
+#
+# Both differences can be removed: `combined1(a, b)` is Monolix's error model, SD `a + b·f`,
+# and `method saem` is its method. SAEM needs no gradient of −2LL, so the jumps the lag
+# time makes do not trouble it; and its −2LL, by importance sampling as Monolix's, is
+# exact up to a Monte Carlo error that is reported.
+
+# %%
+as_monolix = fit(BASE_V, TAIL.replace("combined(", "combined1(").replace("laplace", "saem"))
+print(as_monolix)
+
+# %%
+pairs_err = pairs | {"conc.additive": "a", "conc.proportional": "b"}
+t = as_monolix.table().set_index("quantity")
+compare = pd.DataFrame({
+    "SAEM": [as_monolix.estimates[q] for q in pairs_err],
+    "SE": [t.loc[q, "SE"] for q in pairs_err],
+    "Monolix": [ref_base.estimate[m] for m in pairs_err.values()],
+    "Monolix SE": [ref_base.se[m] for m in pairs_err.values()]},
+    index=list(pairs_err))  # fmt: skip
+compare["difference / SE"] = (compare.SAEM - compare.Monolix) / np.hypot(
+    compare.SE, compare["Monolix SE"]
+)
+print(compare.round(4).to_string())
+gap = as_monolix.m2ll - MONOLIX_M2LL
+print(f"-2LL {as_monolix.m2ll:.2f} ± {as_monolix.m2ll_se:.2f}; "
+      f"Monolix {MONOLIX_M2LL:.2f} ± {MONOLIX_M2LL_SE:.2f}")  # fmt: skip
+assert abs(gap) < 3 * np.hypot(as_monolix.m2ll_se, MONOLIX_M2LL_SE)
+assert (compare["difference / SE"].abs() < 1).all()
+ratio = compare.SE / compare["Monolix SE"]
+close = ["CL.median", "V.median", "ka.median", "CL.sdlog", "V.sdlog", "conc.additive",
+         "conc.proportional"]  # fmt: skip
+assert ratio[close].between(0.8, 1.25).all()
+assert (ratio[["tlag.median", "tlag.sdlog"]] < 0.5).all()
+assert base.table().set_index("quantity").loc["tlag.median", "SE"] < 0.3
+
+# %% [markdown]
+# Now the −2LL can be compared: they agree within the Monte Carlo errors of both, so the two
+# programs reach the same maximum of the same likelihood. The estimates agree within half a
+# standard error, the error model's included. So do the standard errors of CL, V, the
+# median ka and the error model, to 20 % or better: Monolix computes them from its own
+# draws, tenqsp-fit by Louis' formula from the importance draws. The lag time's are the
+# exception: Monolix's are about 2.5 times wider. FOCE-I's (section 2) are close to SAEM's
+# here, so the lag time is not as poorly determined as Monolix's standard errors suggest.
+#
+# On a problem this small, `laplace` is the quicker way to the same answer; `saem` is for
+# where FOCE-I falls short (many varying parameters, sparse data, lag times near
+# measurement times), and for comparing with Monolix. The covariate models below use
+# `laplace`.
+#
+# ## 4. Sex on the volume
 #
 # As Monolix: the volume of women is the volume of men times exp(`b_sex`).
 
@@ -157,7 +210,7 @@ assert abs(row["estimate"] - ref_sex.estimate["beta_V_tSex_F"]) < row["SE"]
 # nothing): women have a volume about 30 % smaller. But the women here are also 22 kg
 # lighter, and volume follows body size.
 #
-# ## 4. Weight on the volume, and both
+# ## 5. Weight on the volume, and both
 #
 # The volume in proportion to a power of weight, `(wt/70)^b_wt`; then weight and sex
 # together.
@@ -202,7 +255,8 @@ assert by_weight.m2ll - both.m2ll < 3.84 and lo < 0 < hi
 # ## What this shows
 #
 # - The PK model agrees with Monolix's fit within the standard errors; the remaining
-#   differences come from the method and the error model, not from the data.
+#   differences come from the method and the error model, not from the data. With
+#   Monolix's method and error model (`method saem`, `combined1`), the −2LL agree too.
 # - A covariate that improves the fit may stand in for another: here sex for weight. Test
 #   them together before reading the effect as biological.
 # - A lag time makes −2LL jump; the doctor says so, and a profile of it is the check.
