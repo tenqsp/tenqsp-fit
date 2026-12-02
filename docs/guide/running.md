@@ -145,7 +145,10 @@ A fit compiles the model and its likelihood once (in the table below, "until the
 step"). The compiled code is kept on disk, in `~/.cache/tenqsp-fit/jax`, so the same problem
 fitted again, in a new session or with other data of the same shape, starts at once (a fit
 of Friberg's myelosuppression model to 20 patients: about 23 s of compiling becomes about
-2 s). `options cache=off` turns this off for the fits that follow; `TENQSP_FIT_CACHE` (an
+2 s). Every compiled function is kept, also the many small ones a fit compiles besides the
+likelihood (JAX by default keeps only those that took a second or more; together the small
+ones are several seconds of every fit: SAEM on theophylline, 6 s of compiling per fit becomes
+1 s), at a few MB more on disk. `options cache=off` turns this off for the fits that follow; `TENQSP_FIT_CACHE` (an
 environment variable) names another directory, or, set to empty, turns it off. The directory
 is readable by its owner only: JAX runs the code it finds there, so do not share it.
 
