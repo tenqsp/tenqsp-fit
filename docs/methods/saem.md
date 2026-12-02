@@ -52,9 +52,11 @@ priors.
    with Monolix's kernels: two proposals drawn from the distribution between units, two
    random-walk proposals on all the scores (step adapted to 40 % acceptance), one random walk
    per score; and, as in f-SAEM, one proposal drawn from each unit's Laplace approximation
-   (a normal at its conditional mode with FOCE-I's curvature, refreshed every 10 iterations
-   from the last modes), which reaches a unit's likelihood in one step where random walks
-   would take many. Every chain of every replicate is in one batched run of the units per
+   (a normal at its conditional mode with FOCE-I's curvature), which reaches a unit's
+   likelihood in one step where random walks would take many. The proposal is updated from
+   the last modes every 10 iterations of the exploration and every 50 of the smoothing, by
+   at most 4 Fisher-scoring steps: a proposal need not be exact, since the acceptance step
+   corrects it. Every chain of every replicate is in one batched run of the units per
    proposal.
 2. **Stochastic approximation** of each unit's mean of \(\phi_i\) and of
    \(\phi_i\phi_i^\top\) over its chains, with step 1 during the exploration and \(1/k\)

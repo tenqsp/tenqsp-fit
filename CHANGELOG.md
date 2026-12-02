@@ -53,6 +53,14 @@ versioning; `0.x` releases may change the API.
   default settings takes 32 s instead of 41 s on theophylline, 60 s instead of 69 s on
   Friberg and 104 s instead of 137 s on warfarin; −2LL agrees within its standard error.
   The first fit of a model structure also compiles the second function once.
+- **`saem` updates its Laplace proposal less often and more cheaply**: every 10 iterations of
+  the exploration as before, but every 50 of the smoothing, and each update by at most 4
+  Fisher-scoring steps from the last modes (the first is still run to convergence; the
+  acceptance step corrects an inexact proposal). With the default settings on 12 cores:
+  theophylline 29 s instead of 31 s, Friberg 36 s instead of 60 s (its exploration now
+  passes the drift check at 150 iterations instead of being extended to 450), warfarin 69 s
+  instead of 105 s. The estimates agree with the previous ones within 1.1 % (warfarin's
+  lag time 2.5 %, where another seed alone moves it 10 %); −2LL within its standard error.
 
 ### Fixed
 - **`method laplace` (FOCE-I) could report a −2LL too high when a unit's conditional density
