@@ -72,6 +72,27 @@ def test_cache_writes_compiled_code_and_off_writes_nothing(tmp_path):
     assert not off.exists() or not any(off.iterdir())
 
 
+def _cache_threshold(tmp_path, **env):
+    code = textwrap.dedent("""
+        import jax
+        from tenqsp_fit import _jax_setup
+        _jax_setup.use_cache("on")
+        print(jax.config.jax_persistent_cache_min_compile_time_secs)
+    """)
+    env = {**{k: v for k, v in os.environ.items() if k != _jax_setup.MIN_TIME_ENV},
+           _jax_setup.CACHE_ENV: str(tmp_path / "cache"), **env}  # fmt: skip
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True,
+                         encoding="utf-8")  # fmt: skip
+    assert out.returncode == 0, out.stderr
+    return float(out.stdout.strip())
+
+
+def test_cache_keeps_every_compiled_function_unless_set(tmp_path):
+    """Not only what took JAX a second to compile: a fit's many small functions add up."""
+    assert _cache_threshold(tmp_path) == 0.0
+    assert _cache_threshold(tmp_path, **{_jax_setup.MIN_TIME_ENV: "2"}) == 2.0  # the user's
+
+
 def test_one_xla_thread_on_import_unless_set():
     code = "import os, tenqsp_fit; print(os.environ.get('XLA_FLAGS'))"
     env = {k: v for k, v in os.environ.items() if k != "XLA_FLAGS"}

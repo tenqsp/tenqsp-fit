@@ -46,6 +46,13 @@ versioning; `0.x` releases may change the API.
   from fixed starts, which can jump between branches of the likelihood.
 
 ### Changed
+- **Every compiled function kept in the compilation cache**, not only those JAX took a
+  second or more to compile (its default): a fit compiles dozens of small functions
+  besides the likelihood, together several seconds that every fit paid again. SAEM with the
+  default settings, 12 cores: theophylline 25.6 → 20.6 s, Friberg 34.6 → 28.4 s, warfarin
+  58.7 → 53.6 s; theophylline with NONMEM's settings on one core 33.0 → 27.7 s; the same
+  estimates and −2LL. A few MB more on disk. Only in tenqsp-fit's own cache directory, and
+  not when `JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS` is set.
 - **`saem` and the exact −2LL by importance sampling simulate without derivatives** where
   nothing is differentiated (the Markov chains, the chains' −2LL, importance sampling): a
   second batched function built with TenQSP's `derivatives=False`; the Laplace proposal
