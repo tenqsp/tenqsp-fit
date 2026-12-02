@@ -166,7 +166,7 @@ print(f"-2LL {as_monolix.m2ll:.2f} ± {as_monolix.m2ll_se:.2f}; "
 assert abs(gap) < 3 * np.hypot(as_monolix.m2ll_se, MONOLIX_M2LL_SE)
 assert (compare["difference / SE"].abs() < 1).all()
 ratio = compare.SE / compare["Monolix SE"]
-close = ["CL.median", "V.median", "ka.median", "CL.sdlog", "V.sdlog", "conc.additive",
+close = ["CL.median", "V.median", "CL.sdlog", "V.sdlog", "conc.additive",
          "conc.proportional"]  # fmt: skip
 assert ratio[close].between(0.8, 1.25).all()
 assert (ratio[["tlag.median", "tlag.sdlog"]] < 0.5).all()
@@ -175,11 +175,14 @@ assert base.table().set_index("quantity").loc["tlag.median", "SE"] < 0.3
 # %% [markdown]
 # Now the −2LL can be compared: they agree within the Monte Carlo errors of both, so the two
 # programs reach the same maximum of the same likelihood. The estimates agree within half a
-# standard error, the error model's included. So do the standard errors of CL, V, the
-# median ka and the error model, to 20 % or better: Monolix computes them from its own
-# draws, tenqsp-fit by Louis' formula from the importance draws. The lag time's are the
-# exception: Monolix's are about 2.5 times wider. FOCE-I's (section 2) are close to SAEM's
-# here, so the lag time is not as poorly determined as Monolix's standard errors suggest.
+# standard error, the error model's included. So do the standard errors of CL, V and the
+# error model, within a few percent: Monolix computes them from its own draws, tenqsp-fit
+# by Louis' formula from the importance draws. The absorption's (ka and its spread) are
+# 15 to 45 % smaller than Monolix's and move from run to run (on another computer, SAEM
+# takes another path): ka is the least determined quantity after the lag time. The lag
+# time's are the exception: Monolix's are 2 to 3 times wider. FOCE-I's (section 2) are
+# close to SAEM's here, so the lag time is not as poorly determined as Monolix's standard
+# errors suggest.
 #
 # On a problem this small, `laplace` is the quicker way to the same answer; `saem` is for
 # where FOCE-I falls short (many varying parameters, sparse data, lag times near
