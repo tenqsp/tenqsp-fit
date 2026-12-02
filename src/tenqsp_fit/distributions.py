@@ -25,6 +25,7 @@ __all__ = [
     "Fixed",
     "additive",
     "combined",
+    "combined1",
     "exponential",
     "fix",
     "gamma",
@@ -278,12 +279,14 @@ _ERRORS: dict[str, tuple[str, ...]] = {
     "additive": ("additive",),
     "proportional": ("proportional",),
     "combined": ("additive", "proportional"),
+    "combined1": ("additive", "proportional"),
     "power": ("proportional", "exponent"),
 }
 ERROR_FORMS = {
     "additive": "sd = a",
     "proportional": "sd = b*f",
     "combined": "sd = sqrt(a^2 + (b*f)^2)",
+    "combined1": "sd = a + b*f",
     "power": "sd = b*f^k",
 }
 
@@ -312,11 +315,12 @@ def make_error(name: str, args: list) -> ErrorModel:
     if name not in _ERRORS:
         raise ValueError(
             f"unknown error model '{name}'.{nearest(name, _ERRORS)} Error models: "
-            "additive(a), proportional(b), combined(a, b), power(b, k)."
+            "additive(a), proportional(b), combined(a, b), combined1(a, b), power(b, k)."
         )
     need = _ERRORS[name]
     if len(args) != len(need):
-        sig = {"additive": "a", "proportional": "b", "combined": "a, b", "power": "b, k"}[name]
+        sig = {"additive": "a", "proportional": "b", "combined": "a, b", "combined1": "a, b",
+               "power": "b, k"}[name]  # fmt: skip
         raise TypeError(f"{name}({sig}) takes {len(need)} number(s), got {len(args)}.")
     out = []
     for q, v in zip(need, args, strict=True):
@@ -351,6 +355,12 @@ def combined(a, b) -> ErrorModel:
     """Combined residual error: SD = sqrt(a^2 + (b*prediction)^2) (variances add, as
     NONMEM's ``Y = F + F*EPS(1) + EPS(2)``)."""
     return make_error("combined", [a, b])
+
+
+def combined1(a, b) -> ErrorModel:
+    """Combined residual error with the SDs added: SD = a + b*prediction (Monolix's
+    ``combined1``, its default; ``combined`` is Monolix's ``combined2``)."""
+    return make_error("combined1", [a, b])
 
 
 def power(b, k) -> ErrorModel:

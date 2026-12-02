@@ -463,12 +463,17 @@ class _Reader:
                 "censor conc where CENS == 1 below LLOQ."
             )
         lhs, below = parts
+        above = None
+        lim = _split_at(below, r"(?<![A-Za-z0-9_])above(?![A-Za-z0-9_])")
+        if lim is not None:
+            below, above = lim
+            above = above if re.fullmatch(_NAME, above) else _number(above, "censor: above")
         below = below if re.fullmatch(_NAME, below) else _number(below, "censor: below")
         where = None
         split = _split_at(lhs, r"(?<![A-Za-z0-9_])where(?![A-Za-z0-9_])")
         if split is not None:
             lhs, where = split
-        self.p.censor(lhs, below=below, where=where)
+        self.p.censor(lhs, below=below, where=where, above=above)
 
     def st_prior(self, rest: str, st: _Statement) -> None:
         parts = _split_at(rest, "~")

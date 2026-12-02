@@ -291,7 +291,8 @@ the starts of the estimated quantities, named `conc.additive`, `conc.proportiona
 |---|---|---|
 | `additive(a)` | a | `.additive` |
 | `proportional(b)` | b·f | `.proportional` |
-| `combined(a, b)` | sqrt(a² + (b·f)²): the variances add, as NONMEM's `Y = F + F*EPS(1) + EPS(2)` | `.additive`, `.proportional` |
+| `combined(a, b)` | sqrt(a² + (b·f)²): the variances add, as NONMEM's `Y = F + F*EPS(1) + EPS(2)` (Monolix's `combined2`) | `.additive`, `.proportional` |
+| `combined1(a, b)` | a + b·f: the SDs add, as Monolix's `combined1` (its default) | `.additive`, `.proportional` |
 | `power(b, k)` | b·f^k (k = 1 is proportional) | `.proportional`, `.exponent` |
 
 The error is normal on the link's scale: on `observe log10(bact) = DV`, an additive error is

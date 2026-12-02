@@ -6,6 +6,15 @@ versioning; `0.x` releases may change the API.
 ## [Unreleased]
 
 ### Added
+- **`combined1(a, b)`**: a residual error whose SD is `a + b·f` (the SDs add), Monolix's
+  `combined1` and its default; `combined(a, b)`, `sqrt(a² + (b·f)²)`, is its `combined2`.
+  With it, −2LL can be compared with Monolix's for the same model.
+- **Censoring between two limits**: `censor conc where CENS == 1 below 0.1 above 0` (Python:
+  `p.censor("conc", below=0.1, above=0, where="CENS == 1")`; `above` a number or a column).
+  A censored value's term is then the probability of the interval, as Monolix's censoring
+  with a `LIMIT` column (0 for a concentration). Without `above`, M3 as before. Monolix's
+  parent–metabolite demo (80 subjects, 113 values below 0.1): at Monolix's estimates,
+  −2LL 8406.2 ± 0.2 by importance sampling, Monolix's 8406.0 ± 0.4 (M3 would give 8300.7).
 - **`method saem`**: population fits by stochastic approximation EM, as Monolix, with the
   same problem text as `laplace` (normal, lognormal and logitnormal parameters between
   units; covariate formulas; correlations). Markov chains of every unit's values, all chains
@@ -15,7 +24,10 @@ versioning; `0.x` releases may change the API.
   drift; 3 replicates from dispersed starts by default, their agreement checked by the
   doctor. Options on the method line: `explore`, `smooth`, `replicates`, `chains`,
   `samples`. The −2LL by importance sampling (`result.m2ll` with `result.m2ll_se` and the
-  lowest effective sample size), standard errors from FOCE-I's curvature at the estimates,
+  lowest effective sample size), standard errors by Louis' formula (the observed
+  information of the exact likelihood from the importance draws, as Monolix's; draws added
+  until a jackknife puts each standard error's Monte Carlo error below 10 %; a spread near
+  0 without information has none, as an estimate at a bound),
   conditional means (`result.individual(kind="mean")`). No profile after saem (refit with
   laplace). As f-SAEM, a proposal from each unit's Laplace approximation (mode and FOCE-I
   curvature) joins Monolix's kernels, so 150 + 100 iterations suffice by default (1.5–1.6×

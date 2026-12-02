@@ -238,7 +238,11 @@ def _determination(result) -> list[Finding]:
     # there, so its curvature says nothing, and a ridge through it would call for the opposite
     # action (in one fit a fraction at its upper bound 1 was
     # reported as "not determined, curvature ratio 0" where -2LL rose by 10 over its last 30 %)
-    free = [i for i, n in enumerate(names) if n not in (getattr(result, "near_bounds", {}) or {})]
+    # so is a spread near 0 that the data give no information on: its curvature is Monte
+    # Carlo noise (saem's standard errors), which could read as a saddle
+    out_of = set(getattr(result, "near_bounds", {}) or {})
+    out_of |= set(getattr(result, "no_information", []) or [])
+    free = [i for i, n in enumerate(names) if n not in out_of]
     if len(free) < len(names):
         H = H[np.ix_(free, free)]
         names, sc = [names[i] for i in free], [sc[i] for i in free]

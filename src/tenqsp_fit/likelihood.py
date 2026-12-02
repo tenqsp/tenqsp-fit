@@ -11,7 +11,9 @@ measurement adds
 - ``((DV - f)/sd)^2 + 2 log(sd) + log(2 pi)``, with ``sd`` from the error model (``f`` the
   prediction on the link's scale), or
 - for a censored measurement (M3, Beal 2001; which are censored: ``Problem.censor``):
-  ``-2 log Phi((limit - f)/sd)``, the probability that the value is below the limit.
+  ``-2 log Phi((limit - f)/sd)``, the probability that the value is below the limit; with a
+  lower limit too, ``-2 log (Phi((limit - f)/sd) - Phi((lower - f)/sd))``, the probability
+  that it lies between the two (Monolix's censoring with a ``LIMIT`` column).
 
 So -2LL = sum over measured values of ``((DV - f)/sd)^2 + 2 log(sd)``, plus
 ``n log(2 pi)`` with ``n`` the number of measured (not censored) values, plus the M3 terms.
@@ -27,8 +29,8 @@ through the smooth floor
 ``(v + sqrt(v^2 + 4 eps^2))/2`` (``v`` for ``v >> eps``, ``eps`` at 0, above 0 and rising
 with ``v`` everywhere, so the residual stays finite and its gradient points back), with
 ``eps`` the solver's absolute tolerance: below it a prediction is round-off. The prediction
-``f`` in a proportional, combined or power error model is taken as ``sqrt(f^2 + eps^2)``, so
-``sd`` stays above 0.
+``f`` in a proportional, combined, combined1 or power error model is taken as
+``sqrt(f^2 + eps^2)``, so ``sd`` stays above 0.
 """
 
 from __future__ import annotations
@@ -99,6 +101,18 @@ def needs_floor(lhs: str) -> bool:
             if any(isinstance(n, ast.Name) for n in ast.walk(node.right)):
                 return True
     return False
+
+
+def _censored_term(lk, f, sd):
+    """-2 log of the probability that a censored value lies below its limit (M3) or, with a
+    lower limit, between the two: log(Phi(u) - Phi(l)) = log Phi(u) + log(1 - exp(log Phi(l) -
+    log Phi(u))), accurate in both tails. Without a lower limit, exp(...) = 0. The exponent is
+    capped before exp: on the rows that are not censored (masked later), exp could overflow,
+    and an infinite derivative there would make the gradient NaN through the mask."""
+    u = norm.logcdf((lk["limit"] - f) / sd)
+    d = jnp.where(lk["has_lower"], norm.logcdf((lk["lower"] - f) / sd) - u, -jnp.inf)
+    ratio = jnp.exp(jnp.minimum(d, math.log1p(-1e-16)))
+    return -2.0 * (u + jnp.log1p(-ratio))
 
 
 class Objective:
@@ -274,6 +288,7 @@ class Objective:
             dv = np.zeros((n_units, n_max))
             valid = np.zeros((n_units, n_max), bool)
             limit = np.full((n_units, n_max), np.nan)
+            lower = np.full((n_units, n_max), np.nan)  # NaN: no lower limit (M3)
             cens = np.zeros((n_units, n_max), bool)
             for i, u in enumerate(units):
                 o = u.observations.get(lhs)
@@ -286,6 +301,8 @@ class Objective:
                 if o.below is not None:
                     limit[i, :k] = o.below
                     cens[i, :k] = o.censored
+                    if o.above is not None:
+                        lower[i, :k] = o.above
             censored = valid & cens
             dv = np.where(censored, 0.0, dv)  # a censored value is not read (NaN for text)
             density = written.get(_key(lhs))
@@ -320,6 +337,8 @@ class Objective:
                     obs=jnp.asarray(valid & ~censored),
                     cens=jnp.asarray(censored),
                     limit=jnp.asarray(np.where(censored, limit, 0.0)),
+                    has_lower=jnp.asarray(censored & np.isfinite(lower)),
+                    lower=jnp.asarray(np.where(censored & np.isfinite(lower), lower, 0.0)),
                     error=None if model is None else model.name,
                     sd_args=sd_args,
                     n=int(valid.sum()),
@@ -471,6 +490,8 @@ class Objective:
             return a[0] * g
         if lk["error"] == "combined":
             return jnp.sqrt(a[0] ** 2 + (a[1] * g) ** 2)
+        if lk["error"] == "combined1":
+            return a[0] + a[1] * g
         return a[0] * g ** a[1]  # power
 
     def _values(self, x) -> dict:
@@ -490,7 +511,7 @@ class Objective:
         sd = self._sd(lk, x, f)
         z = (lk["dv"] - f) / sd
         normal = z * z + 2.0 * jnp.log(sd) + _LOG_2PI
-        m3 = -2.0 * norm.logcdf((lk["limit"] - f) / sd)
+        m3 = _censored_term(lk, f, sd)
         return jnp.where(lk["obs"], normal, 0.0) + jnp.where(lk["cens"], m3, 0.0)
 
     def _link_local(self, lk, x, f):
@@ -557,7 +578,7 @@ class Objective:
             f = preds[lk["lhs"]]
             sd = self._sd(lk, x, f)
             z = jnp.where(lk["obs"], (lk["dv"] - f) / sd, 0.0)
-            m3 = -2.0 * norm.logcdf((lk["limit"] - f) / sd)
+            m3 = _censored_term(lk, f, sd)
             m3 = jnp.where(lk["cens"], jnp.sqrt(jnp.maximum(m3, 1e-300)), 0.0)
             parts += [z.ravel(), m3.ravel()]
         return jnp.concatenate(parts)

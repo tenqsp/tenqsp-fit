@@ -39,7 +39,8 @@ def test_importance_sampling_after_laplace_is_exact(tmp_path):
 def test_saem_reaches_the_maximum_likelihood(tmp_path):
     """Estimates within half a standard error of the exact maximum (as found by laplace,
     exact here), correlation and the quantity the model reads (k) included; the -2LL by
-    importance sampling within 3 SE of the closed form at the SAEM estimates."""
+    importance sampling within 3 SE of the closed form at the SAEM estimates; the standard
+    errors (Louis' formula) within 15 % of the exact ones."""
     ref = tf.fit(lin_problem(tmp_path))
     r = tf.fit(saem_problem(tmp_path))
     assert r.method == "saem" and r.status == "converged"
@@ -49,8 +50,12 @@ def test_saem_reaches_the_maximum_likelihood(tmp_path):
     truth = exact_m2ll(as_oracle(r.objective, r.x), lin_table())
     assert abs(r.m2ll - truth) < 3 * r.m2ll_se + 1e-3
     assert r.m2ll >= ref.m2ll - 3 * r.m2ll_se  # not better than the maximum
-    assert np.all(np.isfinite(r.table()["SE"]))
-    assert "standard errors from FOCE-I's curvature at the SAEM estimates" in repr(r)
+    # standard errors by Louis' formula: the exact ones here are laplace's (FOCE-I is exact)
+    se_saem = r.table().set_index("quantity")["SE"]
+    for name in ref.names:
+        assert abs(se_saem[name] / se[name] - 1) < 0.15, (name, se_saem[name], se[name])
+    assert "standard errors from Louis' formula on" in repr(r)
+    assert r.saem["SE draws"] >= 4 * 2000 and r.saem["SE Monte Carlo error"] <= 0.1
     mean, mode = r.individual(kind="mean"), r.individual()
     assert np.allclose(mean["z(A)"], mode["z(A)"], atol=0.15)  # linear: mean = mode
     checks = {f.check for f in r.doctor().findings}
@@ -58,7 +63,7 @@ def test_saem_reaches_the_maximum_likelihood(tmp_path):
 
 
 def test_the_result_of_saem(tmp_path):
-    """Replicates, standard errors from FOCE-I, conditional means, the printout, no profile."""
+    """Replicates, standard errors, conditional means, the printout, no profile."""
     r = tf.fit(saem_problem(tmp_path, quick=True))
     assert list(r.starts["replicate"]) == [1, 2]
     assert {"SE of -2LL", "lowest ESS"} <= set(r.starts.columns)

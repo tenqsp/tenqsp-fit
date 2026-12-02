@@ -205,6 +205,7 @@ class _Censor(_Decl):
     lhs: str
     below: float | str
     where: str | None = None
+    above: float | str | None = None  # a lower limit: the value lies between the two
 
 
 @dataclass
@@ -836,8 +837,8 @@ class Problem:
 
     def error(self, observable: str, model: ErrorModel) -> None:
         """The residual error of a linked observable: ``p.error("conc", tf.additive(0.7))``;
-        also ``proportional(b)``, ``combined(a, b)``, ``power(b, k)``. On a transformed link
-        (``log10(bact)``) it applies on that scale."""
+        also ``proportional(b)``, ``combined(a, b)``, ``combined1(a, b)``, ``power(b, k)``. On
+        a transformed link (``log10(bact)``) it applies on that scale."""
         lhs = self._lhs(observable, "error")
         if not isinstance(model, ErrorModel):
             raise TypeError(
@@ -867,21 +868,70 @@ class Problem:
             raise ValueError(f"likelihood {lhs}: its likelihood is given twice.")
         self._likelihoods.append(_Likelihood(lhs, density))
 
-    def censor(self, observable: str, *, below, where: str | None = None) -> None:
+    def censor(self, observable: str, *, below, where: str | None = None, above=None) -> None:
         """Measurements below a limit of quantification, by the M3 likelihood. ``below`` is
         the limit (a number, or a column: ``below="LLOQ"``), on the link's scale. Which
         measurements are censored: those meeting ``where`` when it is given (a flag column,
         ``where="CENS == 1"``, or a text in DV, ``where='DV == "BLQ"'``; their DV is not
-        read); otherwise those whose value is strictly below the limit."""
+        read); otherwise those whose value is strictly below the limit. ``above`` (a number
+        or a column) is a lower limit as well: a censored value lies between ``above`` and
+        ``below`` (Monolix's censoring with a ``LIMIT`` column; ``above=0`` for a
+        concentration)."""
         lhs = self._lhs(observable, "censor")
-        if isinstance(below, str):
-            below = self._column_name(below, f"censor {lhs}")
-        else:
-            below = _as_float(below, f"censor {lhs}: below")
+
+        def limit(v, which):
+            if isinstance(v, str):
+                return self._column_name(v, f"censor {lhs}")
+            return _as_float(v, f"censor {lhs}: {which}")
+
+        below = limit(below, "below")
+        above = None if above is None else limit(above, "above")
+        if isinstance(below, float) and isinstance(above, float) and not above < below:
+            raise ValueError(
+                f"censor {lhs}: the lower limit ({_num(above)}) must be below the upper one "
+                f"({_num(below)})."
+            )
         where = D.check_condition(where) if where is not None else None
         if any(_key(c.lhs) == _key(lhs) for c in self._censors):
             raise ValueError(f"censor {lhs}: its limit is given twice.")
-        self._censors.append(_Censor(lhs, below, where))
+        self._censors.append(_Censor(lhs, below, where, above))
+
+    def _check_lower_limit(self, c, x, df, columns, add) -> None:
+        """A censor line's lower limit: its column exists, and on every censored row it is a
+        number below the upper limit."""
+        if isinstance(c.above, str) and c.above not in columns:
+            add(
+                c,
+                f"censor {c.lhs}: the data have no column '{c.above}'.{nearest(c.above, columns)}",
+            )
+            return
+        if isinstance(c.below, str) and c.below not in columns or x.column not in columns:
+            return  # reported elsewhere
+        try:
+            cens = self._rows_of(x, df) & U.censored_rows(df, x.column, c.below, c.where)
+        except ValueError:
+            return  # reported elsewhere
+
+        def values(v):
+            if isinstance(v, str):
+                return pd.to_numeric(df[v], errors="coerce").to_numpy(float)
+            return np.full(len(df), float(v))
+
+        lo, hi = values(c.above), values(c.below)
+        bad = np.flatnonzero(cens & ~np.isfinite(lo))
+        if len(bad):
+            add(
+                c,
+                f"censor {c.lhs}: {c.above} is missing (or not a number) on censored "
+                f"{U.rows_text(bad)}; each censored measurement needs its lower limit.",
+            )
+        wrong = np.flatnonzero(cens & np.isfinite(lo) & ~(lo < hi))
+        if len(wrong):
+            add(
+                c,
+                f"censor {c.lhs}: the lower limit is not below the upper one on "
+                f"{U.rows_text(wrong)}.",
+            )
 
     def prior(self, name: str, dist: Distribution) -> None:
         """A prior on an estimated quantity: ``p.prior("ke", tf.lognormal(median=0.08,
@@ -1177,6 +1227,8 @@ class Problem:
                         f"censor {c.lhs}: {c.below} is missing (or not a number) on censored "
                         f"{U.rows_text(bad)}; each censored measurement needs its limit.",
                     )
+            if df is not None and c.above is not None and (x is not None):
+                self._check_lower_limit(c, x, df, columns, add)
             if _key(c.lhs) not in linked:
                 add(c, f"censor {c.lhs}: {c.lhs} is not linked to the data.")
             elif isinstance(c.below, str) and df is not None and c.below not in columns:
@@ -1430,7 +1482,7 @@ class Problem:
             doses=self._doses,
             links=[(x.lhs, x.column, x.where) for x in self._links if isinstance(x, _Observe)],
             ignored=self._ignored(),
-            censors={_key(c.lhs): (c.below, c.where) for c in self._censors},
+            censors={_key(c.lhs): (c.below, c.where, c.above) for c in self._censors},
             covariates=self._covariates(),
             reads={o: self._m.reads(o) for o in self._m.observables},
         )
@@ -1824,7 +1876,12 @@ class Problem:
                             (rows & U.censored_rows(df, x.column, cens.below, cens.where)).sum()
                         )
                         how = f"where {cens.where}" if cens.where else "below the limit"
-                        extra = f"   censored (M3, limit {_arg(cens.below)}): {k} rows, {how}"
+                        kind = (
+                            f"M3, limit {_arg(cens.below)}"
+                            if cens.above is None
+                            else f"between {_arg(cens.above)} and {_arg(cens.below)}"
+                        )
+                        extra = f"   censored ({kind}): {k} rows, {how}"
                     row(
                         "links" if x is self._links[0] else "",
                         f"{x.lhs} <- {x.column} {where}   {n}{extra}",
@@ -2022,7 +2079,8 @@ class Problem:
                 lines.append(f"# likelihood {lk.lhs}: a Python function (not written as text)")
         for c in self._censors:
             w = f" where {c.where}" if c.where else ""
-            lines.append(f"censor {c.lhs}{w} below {_arg(c.below)}")
+            a = "" if c.above is None else f" above {_arg(c.above)}"
+            lines.append(f"censor {c.lhs}{w} below {_arg(c.below)}{a}")
         for p in self._priors:
             lines.append(f"prior {p.name} ~ {p.dist}")
         if self._method is not None or self._options:
