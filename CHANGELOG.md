@@ -5,6 +5,14 @@ versioning; `0.x` releases may change the API.
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-03
+Population fits by SAEM, as Monolix, with standard errors by Louis' formula and the exact
+−2LL by importance sampling; Monolix's `combined1` error model and censoring between two
+limits, so that −2LL can be compared with Monolix's; profiles at chosen values and one-sided
+limits at a bound; a fix to FOCE-I where a unit's conditional density has two modes. Two new
+tutorials compare `saem` with Monolix (warfarin; a drug and its metabolite). Needs TenQSP
+0.9.2; SAEM is faster with TenQSP's next release.
+
 ### Added
 - **`combined1(a, b)`**: a residual error whose SD is `a + b·f` (the SDs add), Monolix's
   `combined1` and its default; `combined(a, b)`, `sqrt(a² + (b·f)²)`, is its `combined2`.
