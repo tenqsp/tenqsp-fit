@@ -325,16 +325,22 @@ def _inverse(H, keep) -> np.ndarray | None:
     return cov_u
 
 
-def covariance(value, u, sc, *, gradient=None, held=(), names=None) -> dict:
+def covariance(
+    value, u, sc, *, gradient=None, hessian=None, held=(), names=None, near_zero=()
+) -> dict:
     """Standard errors from the Hessian of -2LL on the estimation scale, by central
     differences of the values (or of a ``gradient``, when there is one; NONMEM's covariance
     step, R matrix): covariance = 2 H^-1, carried to the reported scale. Returns
     ``se``, ``ci`` (95 %, carried from the estimation scale), ``cov_u`` and
-    ``covariance_status``. ``held``: the indices of estimates at a bound (``near_bounds``);
+    ``covariance_status``. ``hessian``: the Hessian itself, already computed (no
+    differences). ``near_zero``: spreads near 0 without information, held as ``held``.
+    ``held``: the indices of estimates at a bound (``near_bounds``);
     they have no standard error, the others' come from the Hessian without them (held where
     they are), and ``covariance_status`` names them."""
     u = np.asarray(u, float)
     p, h = len(u), FD_STEP
+    if hessian is not None:
+        return _from_hessian(np.asarray(hessian, float), u, sc, held, names, near_zero)
     E = np.eye(p) * h
     workers = ThreadPoolExecutor(max_workers=max(1, min(4 * p, os.cpu_count() or 1)))
     try:
@@ -364,17 +370,33 @@ def covariance(value, u, sc, *, gradient=None, held=(), names=None) -> dict:
                 k += 4
         H = np.triu(H) + np.triu(H, 1).T
     workers.shutdown()
+    return _from_hessian(H, u, sc, held, names, near_zero)
+
+
+def _from_hessian(H, u, sc, held, names, near_zero=()) -> dict:
+    """``covariance`` from the Hessian of -2LL on the estimation scale."""
+    p = len(u)
     H = 0.5 * (H + H.T)
+    near_zero = sorted(set(near_zero) - set(held))
     held = sorted(set(held))
-    cov_u, status = _inverse(H, [i for i in range(p) if i not in held]), "ok"
+    keep = [i for i in range(p) if i not in held and i not in near_zero]
+    cov_u, status = _inverse(H, keep), "ok"
+
+    def which(ids):
+        return ", ".join(f"no. {i + 1}" if names is None else names[i] for i in ids)
+
+    parts = []
     if held:
-        which = ", ".join(f"no. {i + 1}" if names is None else names[i] for i in held)
-        it = "it" if len(held) == 1 else "them"
-        status = (
-            f"conditional: {which} ended at a bound and {'has' if len(held) == 1 else 'have'} "
-            f"no standard error (one assumes the estimate could move both ways); the others' "
-            f"are computed with {it} held there"
-        )
+        has = "has" if len(held) == 1 else "have"
+        parts.append(f"{which(held)} ended at a bound and {has} no standard error (one "
+                     "assumes the estimate could move both ways)")  # fmt: skip
+    if near_zero:
+        parts.append(f"{which(near_zero)} {'is' if len(near_zero) == 1 else 'are'} near 0 (a "
+                     "boundary) and the data give no information on "
+                     f"{'it' if len(near_zero) == 1 else 'them'}: no standard error")  # fmt: skip
+    if parts:
+        it = "it" if len(held) + len(near_zero) == 1 else "them"
+        status = f"conditional: {'; '.join(parts)}; the others' are computed with {it} held there"
     if cov_u is None:
         cov_u = np.full((p, p), np.nan)
         status = (
@@ -407,6 +429,7 @@ def covariance(value, u, sc, *, gradient=None, held=(), names=None) -> dict:
         cov=cov_x,
         covariance_status=status,
         hessian_u=H,
+        no_information=[names[i] if names is not None else i for i in near_zero],
     )
 
 

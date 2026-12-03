@@ -74,6 +74,7 @@ nav:
       - 3 Phenobarbital in newborns: tutorials/03_phenobarbital.ipynb
       - 4 Myelosuppression: tutorials/04_myelosuppression.ipynb
       - 5 Warfarin: tutorials/05_warfarin.ipynb
+      - 6 A drug and its metabolite: tutorials/06_parent_metabolite.ipynb
   - Methods:
       - optimize: methods/optimize.md
       - laplace: methods/laplace.md

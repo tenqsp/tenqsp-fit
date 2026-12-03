@@ -27,7 +27,8 @@ class Observations:
     """The measurements of one link in one unit: ``times``, ``values``, the data ``rows``
     (counted from 1 after the header) and, for a censored link, the limit of each
     measurement (``below``) and which measurements are censored (``censored``; both None when
-    the link is not censored). A censored measurement's value is not read (NaN for text)."""
+    the link is not censored), and a lower limit (``above``; None without one). A censored
+    measurement's value is not read (NaN for text)."""
 
     link: str
     times: np.ndarray
@@ -35,6 +36,7 @@ class Observations:
     rows: np.ndarray
     below: np.ndarray | None = None
     censored: np.ndarray | None = None
+    above: np.ndarray | None = None
 
     def __eq__(self, other) -> bool:  # the same data; row numbers aside
         if not isinstance(other, Observations):
@@ -44,6 +46,8 @@ class Observations:
             or (
                 np.array_equal(self.below, other.below, equal_nan=True)
                 and np.array_equal(self.censored, other.censored)
+                and (self.above is None) == (other.above is None)
+                and (self.above is None or np.array_equal(self.above, other.above, equal_nan=True))
             )
         )
         return (
@@ -374,7 +378,7 @@ class Plan:
     doses: list  # the _Doses declarations (several only for doses given as columns)
     links: list  # (lhs, column, where) of each observe line
     ignored: list  # (column, where) of each ignore line
-    censors: dict  # lhs key -> (limit: a number or a column, condition or None)
+    censors: dict  # lhs key -> (limit: a number or a column, condition or None, lower limit)
     covariates: list  # data columns read once per unit
     reads: dict  # observable -> compartments it reads directly
 
@@ -389,25 +393,27 @@ def build(df: pd.DataFrame, plan: Plan, add, origin_of) -> list[Unit]:
     regimens = _regimens(df, keys, order, plan, add, origin_of)
     link_masks = []
     for lhs, col, where in plan.links:
-        limit, cwhere = plan.censors.get("".join(lhs.split()), (None, None))
+        limit, cwhere, lower = plan.censors.get("".join(lhs.split()), (None, None, None))
         cens = censored_rows(df, col, limit, cwhere) if limit is not None else None
         rows = link_rows(df, col, where, cwhere, plan.ignored)
-        link_masks.append((lhs, col, rows, limit, cens))
+        link_masks.append((lhs, col, rows, limit, cens, lower))
     units = []
     for k in order:
         in_unit = (keys == k).to_numpy()
         observations = {}
-        for lhs, col, mask, limit, cens in link_masks:
+        for lhs, col, mask, limit, cens, lower in link_masks:
             rows = np.flatnonzero(mask & in_unit)
             if not len(rows):
                 continue
-            below = None
-            if limit is not None:
-                below = (
-                    np.full(len(rows), float(limit))
-                    if not isinstance(limit, str)
-                    else pd.to_numeric(df[limit], errors="coerce").to_numpy(float)[rows]
-                )
+
+            def per_row(v, rows=rows):
+                if v is None or isinstance(v, str) and v not in df.columns:
+                    return None  # a missing column is reported by the checks
+                if isinstance(v, str):
+                    return pd.to_numeric(df[v], errors="coerce").to_numpy(float)[rows]
+                return np.full(len(rows), float(v))
+
+            below, above = per_row(limit), per_row(lower)
             sort = np.argsort(time[rows], kind="stable")
             rows = rows[sort]
             observations[lhs] = Observations(
@@ -417,6 +423,7 @@ def build(df: pd.DataFrame, plan: Plan, add, origin_of) -> list[Unit]:
                 rows + 1,
                 None if below is None else below[sort],
                 None if cens is None else cens[rows],
+                None if above is None else above[sort],
             )
         if not observations:
             continue  # no linked measurement: nothing to fit (reported in the summary)

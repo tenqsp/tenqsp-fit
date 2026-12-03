@@ -18,6 +18,7 @@ can be kept.
 | `observe conc = DV where CMT == 2` | `p.observe("conc", "DV", where="CMT == 2")` |
 | `ignore DV where DVID == 3` | `p.ignore("DV", where="DVID == 3")` |
 | `censor conc where BLQ == 1 below LLOQ` | `p.censor("conc", below="LLOQ", where="BLQ == 1")` |
+| `censor conc where CENS == 1 below 0.1 above 0` | `p.censor("conc", below=0.1, above=0, where="CENS == 1")` |
 | `estimate ke = 0.08` | `p.estimate("ke", 0.08)` |
 | `estimate F = 0.5 in (0, 1)` | `p.estimate("F", 0.5, bounds=(0, 1))` |
 | `estimate n = 2 in (1, inf)` | `p.estimate("n", 2, bounds=(1, None))` (or `np.inf`) |
@@ -181,7 +182,7 @@ As with a written formula, −2LL is −2 times the sum of what the function ret
 
 `p.units()` gives one `tf.Unit` per unit: its `id`, a TenQSP `scenario` (doses and
 measurement times), its `observations` by link (`tf.Observations`: `times`, `values`, the
-data `rows`, and `below` and `censored` for a censored link) and its `covariates`.
+data `rows`, and `below` and `censored` for a censored link, `above` with a lower limit) and its `covariates`.
 `p.table()` gives the same as one NONMEM-style table, and `p.provenance()` what is recorded
 about the data with every fit. See [the data](data.md#the-data-as-the-fit-reads-them).
 

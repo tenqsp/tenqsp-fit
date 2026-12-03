@@ -230,6 +230,15 @@ scale: for `log10(bact)`, `below 2` is 100 per mL.
 | `censor conc below LLOQ` | those with DV strictly below their own `LLOQ` column |
 | `censor conc where BLQ == 1 below LLOQ` | those flagged by `BLQ`; their DV is not read |
 | `censor conc where DV == "BLQ" below 0.1` | those whose DV is the text `BLQ` |
+| `censor conc where CENS == 1 below 0.1 above 0` | those flagged by `CENS`, each between 0 and 0.1 |
+
+With `above` (a number or a column), a censored value lies between the two limits: its term
+is the probability of that interval, \(\Phi((\text{below} - f)/sd) - \Phi((\text{above} -
+f)/sd)\). This is Monolix's censoring with a `LIMIT` column; for a concentration, which
+cannot be negative, Monolix's data set the lower limit to 0. Without `above`, a censored
+value may be anywhere below the limit, negative values included (M3). Where the prediction
+is near 0 the two differ by up to a factor 2 in probability, so to compare −2LL with Monolix,
+write `above` as its data do.
 
 Censored values are often written as the limit itself. Then "strictly below" finds none, and
 the check says so. For the time-kill data, where the three counts below 100 per mL are written

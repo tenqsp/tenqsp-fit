@@ -85,8 +85,24 @@ During the exploration a spread or an error SD falls by at most 5 % per iteratio
   at the same estimates (`result.foce_m2ll`).
 - **The reported fit** is the replicate with the lowest −2LL. `result.starts` (one row per
   replicate) has each replicate's estimates, −2LL, its SE and lowest ESS.
-- **Standard errors** from FOCE-I's curvature at the SAEM estimates, labelled as such in the
-  printout.
+- **Standard errors** by Louis' formula (Louis 1982), the observed information of the exact
+  likelihood, as Monolix's standard errors by stochastic approximation. With \(C\) the −2
+  log-density of the complete data (the data and the latent values \(\phi\), which do not
+  move with the population values), the Hessian of −2LL is the sum over units of
+  \(E[\nabla^2 C] - \tfrac12 \mathrm{Var}[\nabla C]\), each expectation and variance given
+  the unit's data. They come from the importance draws at the estimates, weighted: the
+  error model is differentiated exactly at each draw's predictions, the distribution
+  between units through each unit's weighted moments of \(\phi\), and a quantity the
+  model reads by central differences with runs at the shifted values (the same draws).
+  Where the data barely determine a quantity, its information is a small difference of two
+  Monte Carlo averages, so draws are added in rounds of `samples` (at least 4, at most 16)
+  until a jackknife over the rounds puts the Monte Carlo error of every standard error
+  below 10 % of it (for the quantities determined within about 50 %). The printout says how
+  many draws were used and the largest Monte Carlo error left. A spread near 0 (below
+  0.01) that the data give no information on has no standard error, as an estimate at a
+  bound; the others are computed with it held there. FOCE-I's curvature is not used: where
+  a spread is weakly determined it can bend the wrong way at SAEM's estimates (not positive
+  definite), as it did for Monolix's parent–metabolite demo.
 - **Individual values:** `result.individual()` at the conditional modes (as `laplace`),
   `result.individual(kind="mean")` at the conditional means from the chains.
 - `result.trace` and `result.plot_trace()`: each population value by iteration, one line

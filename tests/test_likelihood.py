@@ -78,6 +78,7 @@ def predictions(x, cl=None):
         ("additive(0.3)", lambda f: 0.3 + 0 * f),
         ("proportional(0.2)", lambda f: 0.2 * np.sqrt(f**2 + 1e-24)),
         ("combined(0.3, 0.2)", lambda f: np.sqrt(0.09 + (0.2 * f) ** 2)),
+        ("combined1(0.3, 0.2)", lambda f: 0.3 + 0.2 * np.sqrt(f**2 + 1e-24)),
         ("power(0.2, 0.8)", lambda f: 0.2 * np.sqrt(f**2 + 1e-24) ** 0.8),
     ],
 )
@@ -209,6 +210,44 @@ def test_m3_flag_text_or_below_the_limit(tmp_path, how, censor):
     s = p.summary()
     assert f"censored (M3, limit {'LLOQ' if how == 'flag' else '2'}): {low.sum()} rows" in s
     assert tf.Problem.from_text(p.to_text(model=True)) == p
+
+
+@pytest.mark.parametrize("above", ["0", "LOW"])
+def test_censored_between_two_limits(tmp_path, above):
+    """With a lower limit (a number or a column), a censored value's term is the probability
+    of the interval, -2 log(Phi((2 - f)/sd) - Phi((0 - f)/sd)) (Monolix's LIMIT)."""
+    df = table().assign(CENS=0, LOW=0.0)
+    low = (df.DV < 2.0).to_numpy()
+    df["CENS"] = low.astype(int)
+    df["DV"] = np.where(low, 2.0, df.DV)
+    p = m3_problem(tmp_path, df, f"censor conc where CENS == 1 below 2 above {above}")
+    obj = tf.objective(p)
+    assert obj.n_censored == low.sum()
+    dv, f = predictions(obj.x0[:3])
+    interval = norm.cdf((2.0 - f[low]) / 0.3) - norm.cdf((0.0 - f[low]) / 0.3)
+    want = hand_normal(dv[~low], f[~low], 0.3) - 2 * np.sum(np.log(interval))
+    np.testing.assert_allclose(float(obj(obj.x0)), want, rtol=1e-8)
+    assert float(obj(obj.x0)) > m3_want(obj, low)  # a narrower interval than M3's
+    assert f"censored (between {above} and 2): {low.sum()} rows" in p.summary()
+    assert tf.Problem.from_text(p.to_text(model=True)) == p
+    g = jax.grad(obj)(jnp.asarray(obj.x0))
+    assert np.all(np.isfinite(np.asarray(g)))
+
+
+def test_a_lower_limit_is_checked(tmp_path):
+    df = table().assign(CENS=0, LOW=0.0)
+    low = (df.DV < 2.0).to_numpy()
+    df["CENS"] = low.astype(int)
+    with pytest.raises(ValueError, match="the lower limit .3. must be below the upper one"):
+        m3_problem(tmp_path, df, "censor conc where CENS == 1 below 2 above 3")
+    with pytest.raises(tf.ProblemError, match="the data have no column 'LOWER'"):
+        m3_problem(tmp_path, df, "censor conc where CENS == 1 below 2 above LOWER").check()
+    bad = df.assign(LOW=np.where(low, 5.0, 0.0))
+    with pytest.raises(tf.ProblemError, match="the lower limit is not below the upper one"):
+        m3_problem(tmp_path, bad, "censor conc where CENS == 1 below 2 above LOW").check()
+    gone = df.assign(LOW=np.where(low, np.nan, 0.0))
+    with pytest.raises(tf.ProblemError, match="LOW is missing .or not a number. on censored"):
+        m3_problem(tmp_path, gone, "censor conc where CENS == 1 below 2 above LOW").check()
 
 
 def test_flagged_rows_may_have_no_dv(tmp_path):

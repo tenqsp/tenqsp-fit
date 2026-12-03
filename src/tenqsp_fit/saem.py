@@ -35,7 +35,12 @@ draws, with its Monte Carlo standard error and each unit's effective sample size
 function gives ``Result.exact_m2ll`` after ``method laplace``, from the conditional modes and
 FOCE-I's curvature.
 
-**Standard errors** from FOCE-I's curvature at the SAEM estimates (labelled as such).
+**Standard errors** by Louis' formula (``Louis``, ``louis_covariance``): the observed
+information of the exact likelihood, from importance draws at the estimates, as Monolix's
+standard errors by stochastic approximation. Rounds of draws are added until the standard
+errors settle (a weakly determined spread's information is a small difference of two
+Monte Carlo averages). FOCE-I's curvature is not used: where the data barely determine a
+spread, it can bend the wrong way at SAEM's estimates.
 """
 
 from __future__ import annotations
@@ -92,6 +97,12 @@ DF = 5.0  # the importance proposal's degrees of freedom
 CHUNK = 50  # importance draws per run
 ADAPT_ROUNDS = 2  # of importance sampling, before the round that gives the value
 PRIOR_SHARE = 0.1  # of the importance draws: from the distribution between units
+LOUIS_TOL = 0.1  # draws are added until the Monte Carlo error of each standard error ...
+LOUIS_DETERMINED = 0.5  # ... below 0.5 on the estimation scale (~50 % RSE) is under 10 %
+LOUIS_MIN_ROUNDS = 4  # (by a jackknife over rounds of importance draws: at least 4) ...
+LOUIS_MAX_ROUNDS = 16  # ... and up to 16
+SPREAD_NEAR_0 = 0.01  # a spread below this without information: held, as at a bound (the
+# doctor's "spread near 0")
 
 
 def _h(kind, v):
@@ -259,6 +270,7 @@ class Engine(Runs):
             L = jax.vmap(lambda f: obj._local(x, f)[1])(preds)
             return jnp.mean(jnp.sum(jnp.where(jnp.isfinite(L), L, 1e30), axis=1))
 
+        self.q_prior = q_prior
         self._newton_prior = jax.jit(jax.vmap(_newton(q_prior, self.prior_idx)))
         self._newton_error = jax.jit(jax.vmap(_newton(q_error, self.err_idx)))
 
@@ -416,7 +428,7 @@ def _stationary(trace_u: np.ndarray) -> bool:
 
 
 # ----------------------------------------------------------------------------- importance
-def importance_m2ll(eng: Runs, x, components, samples=1000, seed=7):
+def importance_m2ll(eng: Runs, x, components, samples=1000, seed=7, draws=False):
     """-2LL at ``x`` by importance sampling with a defensive mixture proposal per unit, in the
     normal scores: a multivariate t (DF degrees of freedom) at each of ``components``, a list
     of (mean (n, q), covariance (n, q, q)) pairs (the conditional mode and FOCE-I curvature,
@@ -427,7 +439,8 @@ def importance_m2ll(eng: Runs, x, components, samples=1000, seed=7):
     component of the final round, whose draws alone give the value. The draws are split
     between the components in fixed numbers and weighted by the mixture density; the same
     for any x (common random numbers). Returns (-2LL, its Monte Carlo SE, each unit's
-    effective sample size)."""
+    effective sample size); with ``draws``, also the final round's draws (samples, n, q) and
+    their log-weights (samples, n), and a function that draws another such round."""
     x = jnp.asarray(x, dtype=jnp.float64)
     rng = np.random.default_rng(seed)
     adapted = []
@@ -438,13 +451,20 @@ def importance_m2ll(eng: Runs, x, components, samples=1000, seed=7):
         mean = np.einsum("sn,sni->ni", w, Zs)
         d = Zs - mean[None]
         adapted.append((mean, np.einsum("sn,sni,snj->nij", w, d, d) + 1e-6 * np.eye(eng.q)))
-    _, logw = _importance_round(eng, x, [*components, *adapted[-1:]], samples, rng)
+    Zs, logw = _importance_round(eng, x, [*components, *adapted[-1:]], samples, rng)
     logw = np.where(np.isfinite(logw), logw, -np.inf)
     ll = logsumexp(logw, axis=0) - np.log(samples)
     wn = np.exp(logw - ll)  # weights over their mean, per unit
     se = float(2 * np.sqrt(np.sum(wn.var(0, ddof=1) / samples)))  # delta method
     w = np.exp(logw - logw.max(0))
     ess = w.sum(0) ** 2 / (w**2).sum(0)
+    if draws:  # and a function that draws another round from the same proposal
+        final = [*components, *adapted[-1:]]
+
+        def more():
+            return _importance_round(eng, x, final, samples, rng)
+
+        return float(-2 * ll.sum()), se, ess, (Zs, logw), more
     return float(-2 * ll.sum()), se, ess
 
 
@@ -636,14 +656,17 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
     final = np.full(Rn, np.nan)
     ses = np.full(Rn, np.nan)
     ess_min = np.full(Rn, np.nan)
-    ess_units = []
+    ess_units, draws = [], []
     for r in range(Rn):  # proposals: the chains, and each unit's mode and FOCE-I curvature
         u_r = obj._u(state["X"][r])
         modes_r = obj.search(u_r, means[r])
         lap = (modes_r, np.linalg.inv(obj.curvature(u_r, modes_r)))
-        v, se, ess = importance_m2ll(eng, state["X"][r], [lap, (means[r], covs[r])], samples)
+        v, se, ess, first, more = importance_m2ll(
+            eng, state["X"][r], [lap, (means[r], covs[r])], samples, draws=True
+        )
         final[r], ses[r], ess_min[r] = v, se, float(np.min(ess))
         ess_units.append(ess)
+        draws.append((first, more))
     timing["importance sampling"] = time.perf_counter() - t1
     t1 = time.perf_counter()
     run_ = _Run(X=state["X"], steps=np.full(Rn, state["iterations"]),
@@ -653,18 +676,14 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
     best = int(np.argmin(np.where(np.isfinite(final), final, np.inf)))
     x_best = state["X"][best]
     u_best = to_u(x_best, sc)
-    # standard errors from FOCE-I's curvature at the estimates; its modes and -2LL there
-    foce, Zm, _, dz = obj.evaluate(u_best)
+    # FOCE-I's modes and -2LL at the estimates (shrinkage, the doctor's comparison)
+    foce, Zm, _, _ = obj.evaluate(u_best)
+    se_draws, se_mc = 0, float("nan")
     if status == "stopped" or not with_se:
         cov = no_covariance(p, None if with_se else NOT_ASKED)
-    else:
-
-        def gradient(u):
-            Zp = Zm + np.einsum("nkp,p->nk", dz, np.asarray(u) - u_best)
-            return obj.evaluate(u, Zp)[2]
-
+    else:  # standard errors by Louis' formula, from the importance draws
         held = [names.index(nm) for nm in near_bounds(names, x_best, bounds_written)]
-        cov = covariance(None, u_best, sc, gradient=gradient, held=held, names=names)
+        cov, se_draws, se_mc = louis_covariance(eng, x_best, *draws[best], held, names)
     timing["standard errors"] = time.perf_counter() - t1
     shrink = {name: float(1.0 - np.std(Zm[:, k], ddof=1)) if n > 1 else float("nan")
               for k, (name, _) in enumerate(obj.varying)}  # fmt: skip
@@ -678,15 +697,24 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
                     m2ll_se=float(ses[best]), ess=float(ess_min[best]),
                     ess_units=np.asarray(ess_units[best]),
                     foce_m2ll=float(foce), conditional_means=means[best],
-                    se_from="FOCE-I's curvature at the SAEM estimates",
+                    se_from=_se_from(se_draws, se_mc),
                     saem={"chains": C, "explore": state["explore"], "smooth": K2,
                           "replicates": Rn, "samples": samples, "runs": eng.runs,
+                    "SE draws": se_draws, "SE Monte Carlo error": se_mc,
                           "replicate SE": ses, "replicate ESS": ess_min, "seconds": timing},
                     **cov)  # fmt: skip
     result.starts = result.starts.rename(columns={"start": "replicate"})
     result.starts["SE of -2LL"] = ses
     result.starts["lowest ESS"] = ess_min
     return result
+
+
+def _se_from(draws, mc) -> str:
+    """How the standard errors were computed, for the result's summary."""
+    text = f"Louis' formula on {draws} importance draws at the estimates (as Monolix)"
+    if np.isfinite(mc):
+        text += f"; Monte Carlo error up to {100 * mc:.0f} % of a standard error"
+    return text
 
 
 def _model_step(eng: Engine, U, Phi, preds, g):
@@ -716,3 +744,196 @@ def _model_step(eng: Engine, U, Phi, preds, g):
         step = np.where(np.isfinite(step), np.clip(step, -MAX_STEP, MAX_STEP), 0.0)
         U[:, j] += g * step
     return U
+
+
+# ----------------------------------------------------------------------------- standard errors
+class Louis:
+    """The Hessian of -2LL on the estimation scale at ``x`` by Louis' formula (1982), from
+    weighted draws of every unit's scores given its data (rounds of importance sampling at
+    the final proposal, added with ``add``), as Monolix's standard errors by stochastic
+    approximation. With C the -2 log-density of the complete data (the data and the latent
+    values phi, which do not move with the population values), summed over units:
+    H = E[d2 C] - 1/2 Var[d C], each unit's expectation and variance given its data.
+
+    The parts of C: the data's (it depends on the error quantities only, at fixed
+    predictions: differentiated exactly per draw), the latent values' (its expected Hessian
+    depends on the draws only through each unit's weighted moments of phi: the expected
+    log-density of SAEM's M step, differentiated once), and, for the quantities the model
+    reads, central differences with runs at the shifted values (the same draws of phi). A
+    round's draws are kept as per-unit sums, so a later round costs only its own runs."""
+
+    def __init__(self, eng: Engine, x):
+        self.eng, sc, n = eng, eng.sc, eng.n
+        self.x = jnp.asarray(x, dtype=jnp.float64)
+        self.u0 = jnp.asarray(to_u(np.asarray(x), sc))
+        self.m, self.s = eng.loc_scale(self.x)
+        links = eng.cond._links
+        err = jnp.asarray(eng.err_idx, dtype=int)
+
+        def c_link(u, preds):  # (n,): the data's part of each unit's C at one draw
+            xu = to_x(u, sc)
+            return sum(jnp.sum(eng.cond._link_terms(lk, xu, f), axis=1)
+                       for lk, f in zip(links, preds, strict=True))  # fmt: skip
+
+        def c_prior(u, phi):  # (n,): the latent values' part
+            return eng.prior_terms(to_x(u, sc), phi[None])[0]
+
+        def c(u, preds, phi):
+            return c_link(u, preds) + c_prior(u, phi)
+
+        def grad_link_hess(u, preds, phi):
+            """Each unit's gradient of C (n, p) and the Hessian of its data's part over the
+            error quantities (n, e, e), at fixed predictions."""
+            G = jax.jacfwd(c_prior)(u, phi)
+            if not err.size:
+                return G, jnp.zeros((n, 0, 0))
+            cl = lambda v: c_link(u.at[err].set(v), preds)  # noqa: E731
+            G = G.at[:, err].add(jax.jacfwd(cl)(u[err]))
+            return G, jax.jacfwd(jax.jacfwd(cl))(u[err])
+
+        self.value = jax.jit(jax.vmap(c, in_axes=(None, 0, 0)))  # (S, n)
+        self.gh = jax.jit(jax.vmap(grad_link_hess, in_axes=(None, 0, 0)))
+        self.prior_hess = jax.jit(jax.hessian(eng.q_prior))  # (u, S1, S2) -> (p, p)
+        self.n_links, self.err = len(links), np.asarray(eng.err_idx, int)
+        self.J = list(eng.model_idx)
+        self.ref = None
+        # per round, per unit: the sums of the weights (relative to ref), of w phi, w phi phi',
+        # w d2 C of the data's part and on the model's rows, w dC and w dC dC'
+        self.rounds: list[dict] = []
+
+    def _predictions(self, u, Phi):  # each draw's predictions at u (phi held), in chunks
+        xu = to_x(u, self.eng.sc)
+        mu, su = self.eng.loc_scale(xu)
+        out = []
+        for a in range(0, Phi.shape[0], CHUNK):
+            _, pr = self.eng.F(xu[None], ((Phi[a : a + CHUNK] - mu) / su)[None])
+            out.append(tuple(f[0] for f in pr))
+        return tuple(jnp.concatenate([o[k] for o in out]) for k in range(self.n_links))
+
+    def _each(self, fn, u, preds, Phi):  # fn over the draws in chunks, concatenated
+        parts = []
+        for a in range(0, Phi.shape[0], CHUNK):
+            sl = slice(a, a + CHUNK)
+            out = fn(u, tuple(f[sl] for f in preds), Phi[sl])
+            parts.append(tuple(np.asarray(o) for o in out) if isinstance(out, tuple)
+                         else np.asarray(out))  # fmt: skip
+        if isinstance(parts[0], tuple):
+            return tuple(np.concatenate(k) for k in zip(*parts, strict=True))
+        return np.concatenate(parts)
+
+    def add(self, Zs, logw) -> None:
+        """One round of draws: ``Zs`` (S, n, q), their log-weights (S, n)."""
+        eng, u0, h, J = self.eng, self.u0, FD_SAEM, self.J
+        Phi = self.m[None] + self.s[None] * jnp.asarray(Zs)  # fixed while u moves
+        if self.ref is None:
+            self.ref = np.max(logw, axis=0)
+        w = np.exp(np.minimum(logw - self.ref, 700.0))  # (S, n), relative to the first round
+        P0 = self._predictions(u0, Phi)
+        G, He = self._each(self.gh, u0, P0, Phi)  # (S, n, p), (S, n, e, e)
+        Ph = np.asarray(Phi)
+        r = dict(W=w.sum(0), M1=np.einsum("sn,sni->ni", w, Ph),
+                 M2=np.einsum("sn,sni,snj->nij", w, Ph, Ph),
+                 He=np.einsum("sn,snij->nij", w, He), S=len(w))  # fmt: skip
+        if J:  # the quantities the model reads: the predictions move with them
+            E = jnp.eye(eng.p) * h
+            at = {(): (u0, P0)}
+
+            def point(*shift):  # ((j, sign), ...) -> (u, predictions)
+                if shift not in at:
+                    u = u0 + sum(sg * E[j] for j, sg in shift)
+                    at[shift] = (u, self._predictions(u, Phi))
+                return at[shift]
+
+            c0 = self._each(self.value, *point(), Phi)
+            rows = np.zeros((len(w), eng.n, len(J), eng.p))
+            for a, j in enumerate(J):
+                (up, Pp), (um, Pm) = point((j, 1)), point((j, -1))
+                cp, cm = self._each(self.value, up, Pp, Phi), self._each(self.value, um, Pm, Phi)
+                G[..., j] = (cp - cm) / (2 * h)
+                gp, gm = self._each(self.gh, up, Pp, Phi)[0], self._each(self.gh, um, Pm, Phi)[0]
+                rows[:, :, a, :] = (gp - gm) / (2 * h)
+                rows[:, :, a, j] = (cp - 2 * c0 + cm) / h**2
+            for a, j in enumerate(J):
+                for b, k in enumerate(J):
+                    if k <= j:
+                        continue
+                    v = [self._each(self.value, *point((j, sj), (k, sk)), Phi)
+                         for sj, sk in ((1, 1), (1, -1), (-1, 1), (-1, -1))]  # fmt: skip
+                    rows[:, :, a, k] = rows[:, :, b, j] = (v[0] - v[1] - v[2] + v[3]) / (4 * h * h)
+            r["Hj"] = np.einsum("sn,snjp->njp", w, rows)
+        r["G1"] = np.einsum("sn,snp->np", w, G)
+        r["G2"] = np.einsum("sn,snp,snq->npq", w, G, G)
+        self.rounds.append(r)
+
+    @property
+    def draws(self) -> int:
+        return sum(r["S"] for r in self.rounds)
+
+    def hessian(self, leave_out=None) -> np.ndarray:
+        """H from every round so far (but round ``leave_out``)."""
+        err, J = self.err, self.J
+        rs = [r for k, r in enumerate(self.rounds) if k != leave_out]
+
+        def total(key):
+            return sum(r[key] for r in rs)
+
+        W = total("W")
+        mean = total("G1") / W[:, None]
+        V = np.sum(total("G2") / W[:, None, None] - mean[:, :, None] * mean[:, None, :], axis=0)
+        H = np.asarray(self.prior_hess(self.u0, jnp.asarray(total("M1") / W[:, None]),
+                                       jnp.asarray(total("M2") / W[:, None, None])))  # fmt: skip
+        H = H.copy()
+        if len(err):
+            H[np.ix_(err, err)] += np.einsum("nij,n->ij", total("He"), 1.0 / W)
+        if J:  # the model's rows, by differences of the whole C
+            rows = np.einsum("njp,n->jp", total("Hj"), 1.0 / W)
+            for a, j in enumerate(J):
+                H[j, :] = H[:, j] = rows[a]
+        H = H - 0.5 * V
+        return 0.5 * (H + H.T)
+
+
+def louis_covariance(eng: Engine, x, first, more, held, names):
+    """Standard errors by Louis' formula: the first round of draws ``first`` (draws,
+    log-weights), then further rounds from ``more()`` until the Hessian is positive definite
+    and the Monte Carlo error of every standard error of a determined quantity (below
+    LOUIS_DETERMINED on the estimation scale), by a jackknife over the rounds, is below
+    LOUIS_TOL of it; LOUIS_MIN_ROUNDS to LOUIS_MAX_ROUNDS rounds. A spread without
+    information (near 0, a boundary) gets no standard error, as an estimate at a bound.
+    Returns (covariance dict, draws used, the largest Monte Carlo error of a determined
+    standard error as a fraction of it; NaN if not computed)."""
+    sc = eng.sc
+    u = to_u(np.asarray(x), sc)
+    spreads = [i for i in eng.anneal_idx if i not in held and i not in eng.err_idx]
+    near = [i for i in spreads if abs(float(x[i])) < SPREAD_NEAR_0]
+
+    def cov_of(H, hold=None):  # hold: whether the spreads near 0 are held (None: if needed)
+        if not hold:
+            cov = covariance(None, u, sc, hessian=H, held=held, names=names)
+            if hold is False or not cov["covariance_status"].startswith("failed") or not near:
+                return cov, False
+        return covariance(None, u, sc, hessian=H, held=held, names=names, near_zero=near), True
+
+    acc = Louis(eng, x)
+    acc.add(*first)
+    worst = float("nan")
+    while True:
+        cov, hold = cov_of(acc.hessian())
+        K = len(acc.rounds)
+        if K >= LOUIS_MIN_ROUNDS and not cov["covariance_status"].startswith("failed"):
+            se_u = np.sqrt(np.diag(np.asarray(cov["cov_u"], float)))
+            det = np.isfinite(se_u) & (se_u < LOUIS_DETERMINED)
+            # the Monte Carlo error of each standard error: jackknife over the rounds
+            loo = []
+            for k in range(K):
+                c, _ = cov_of(acc.hessian(leave_out=k), hold)
+                loo.append(np.sqrt(np.diag(np.asarray(c["cov_u"], float))))
+            loo = np.array(loo)
+            mc = np.sqrt((K - 1) / K * np.sum((loo - loo.mean(0)) ** 2, axis=0))
+            worst = float(np.max(mc[det] / se_u[det])) if det.any() else 0.0
+            if np.isfinite(worst) and worst <= LOUIS_TOL:
+                break
+        if K >= LOUIS_MAX_ROUNDS:
+            break
+        acc.add(*more())
+    return cov, acc.draws, worst

@@ -3,7 +3,8 @@
 The measured data in this folder come from published studies and are copied, unchanged, from
 the software packages that distribute them. They are not part of tenqsp-fit, and the
 project's Apache-2.0 licence does not cover them. Cite the original studies when you use
-them. The simulated data (`timekill.csv`, made by `make_timekill.py`) are the project's own.
+them. The simulated data (`timekill.csv`, made by `make_timekill.py`) are the project's own;
+`parent_metabolite.csv` is a Monolix demo data set with no study given (see below).
 
 ## theoph.csv: theophylline
 
@@ -39,3 +40,17 @@ the source.
 - Copied from: the warfarin demo data distributed with Monolix, as included in the R
   package `monolix2rx` (`cov/data/warfarin_data.csv`). Missing values, written `.` there,
   are empty here.
+
+## parent_metabolite.csv: a drug and its metabolite
+
+Eighty subjects, one oral dose (`AMOUNT`, 1000) at time 0, then the parent drug (`OBSID`
+`1_Cp`) and its metabolite (`2_Cm`) in plasma at 16 times up to 120 hours (`TIME`, `OBS`).
+`CENS` is 1 for a parent value below the limit of quantification: `OBS` then holds the
+limit, 0.1, and `LIMIT` the lowest value it could have, 0. Each subject's parent rows come
+before its metabolite rows, as Monolix reads them (sort by `ID` and `TIME` for tenqsp-fit).
+
+- Source: the parent–metabolite demo of Monolix (Lixoft), as included in the R package
+  `monolix2rx` (`theo/data/parent_metabolite_data.csv`), unchanged (`.` marks an empty
+  cell; the file starts with a byte-order mark). No study is given for it. It appears to
+  be simulated: every subject is sampled at the same times, and the fits recover round
+  values (spreads between subjects of 0.10, error SDs of 0.10 and 0.20).
