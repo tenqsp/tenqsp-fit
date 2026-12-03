@@ -36,10 +36,12 @@ print(result)          # estimates, standard errors, and what the doctor found
 
 ## What it does
 
-- **Three methods.** `optimize` fits one set of parameters (one experiment, or the data
+- **Four methods.** `optimize` fits one set of parameters (one experiment, or the data
   pooled) by least squares or maximum likelihood, from several starts. `laplace` fits a
   population, with parameters that vary between units, by the Laplace approximation
-  (FOCE-I). `nuts` samples the posterior with the No-U-Turn Sampler.
+  (FOCE-I); `saem` fits the same population by stochastic approximation EM, as Monolix,
+  with the exact −2LL by importance sampling. `nuts` samples the posterior with the
+  No-U-Turn Sampler.
 - **The model is any TenQSP model**: compartments, or structured populations over age, size
   or depth, with doses, events and categories. TenQSP gives exact derivatives of every
   output: `optimize`, `laplace` and `nuts` use exact gradients.
