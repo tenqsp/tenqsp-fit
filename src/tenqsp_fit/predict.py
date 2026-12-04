@@ -98,7 +98,7 @@ def predict(result, *, regimen=None, times, outputs=None, covariates=None, name=
     problem = result.problem
     obj = result.objective
     cond = getattr(obj, "_cond", obj)
-    model = problem.model
+    model = getattr(cond, "_model", problem.model)  # with occasions: the rewritten model
     times = np.asarray(times, float)
     if times.ndim != 1 or times.size == 0 or np.any(np.diff(times) <= 0):
         raise ValueError("predict: times are one increasing list of times.")

@@ -264,6 +264,20 @@ unit; parameters written with a distribution vary between units (see
 experiment. A unit without linked measurements is not fitted, and the summary says how many
 there are.
 
+## Occasions
+
+`occasion OCC` names the column of the occasion within a unit (NONMEM's `OCC`), for
+parameters that vary between occasions ([estimates](estimates.md#variability-between-occasions)).
+Every record has an occasion; within a unit each occasion is one stretch of time, so an
+occasion does not come back after another (number a later period as a new occasion). Each
+unit's occasions and the times they start are shown by `p.units()`:
+
+```python
+u = p.units()[0]
+print(u)                    # <unit 1: 2 doses, 15 times; Cp 15; 2 occasions>
+print(u.occasions, u.starts)  # (1, 2) (48.0,)
+```
+
 ## Covariates
 
 A data column used in a formula of the fit is a covariate, read once per unit:

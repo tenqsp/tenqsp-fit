@@ -94,6 +94,7 @@ near zero  kept above 0 by a smooth floor at 1e-6 (the solver's atol): f in conc
 | `OMEGA` (diagonal) | the spread: `sdlog` (\(\omega = \text{sdlog}\), OMEGA = sdlog²), or `cv` |
 | `$OMEGA BLOCK` | `correlate CL, V` (three or more names: every pair) |
 | `$OMEGA ... SAME` (one variance for several ETAs) | name the spread and estimate it once: `sdlog=w` in each, `estimate w = 0.3` |
+| `OCC` and an ETA per occasion with `$OMEGA BLOCK(1) SAME` (IOV) | `occasion OCC` and `estimate CL ~ lognormal(median=..., sdlog=..., sdlog_occasion=...)` ([variability between occasions](estimates.md#variability-between-occasions)) |
 | `FIX` | `fix(0.3)` inside a distribution or error model, or `fix V = 32` |
 | `$SIGMA`, `EPS` | `error conc ~ additive(a)`, `proportional(b)`, `combined(a, b)`, `power(b, k)`: the SD itself, not a variance (`combined1(a, b)`, SD = a + b·f, is Monolix's default) |
 | `$SIGMA ... SAME` (one residual SD for several outputs) | name it and estimate it once: `error conc ~ additive(s)` and `error conc2 ~ additive(s)`, `estimate s = 0.2` |

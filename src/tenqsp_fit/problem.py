@@ -32,6 +32,7 @@ from .distributions import (
     _as_float,
     _formula_text,
     _num,
+    occasion_arg,
 )
 from .errors import ProblemError, nearest
 
@@ -360,6 +361,8 @@ class Problem:
         self._data: _Data | None = None
         self._unit: str | None = None
         self._unit_origin: str | None = None
+        self._occasion: str | None = None
+        self._occasion_origin: str | None = None
         self._doses: list[_Doses] = []  # several only for doses given as columns
         self._links: list[_Observe | _Ignore] = []
         self._params: list[_Estimate | _Fix] = []
@@ -398,6 +401,20 @@ class Problem:
         if not isinstance(column, str) or not _NAME.fullmatch(column):
             raise ValueError(f"unit: give one column name, e.g. unit ID; got {column!r}.")
         self._unit = column
+
+    def occasion(self, column: str) -> None:
+        """The column numbering the occasions within a unit (NONMEM's OCC): the periods, each
+        a stretch of time, over which a parameter written with a spread between occasions
+        (``lognormal(median=0.13, sdlog=0.3, sdlog_occasion=0.1)``) keeps one value. Each
+        occasion of each unit has its own effect, drawn from the same distribution, on top of
+        the unit's own; it starts at the occasion's first record, and the state carries over
+        from the occasion before."""
+        self._occasion_origin = None
+        if self._occasion is not None:
+            raise ValueError(f"the occasion is named twice ({self._occasion} and {column}).")
+        if not isinstance(column, str) or not _NAME.fullmatch(column):
+            raise ValueError(f"occasion: give one column name, e.g. occasion OCC; got {column!r}.")
+        self._occasion = column
 
     def doses(
         self,
@@ -593,6 +610,18 @@ class Problem:
                 )
             if value.name not in BETWEEN_UNITS:
                 raise ValueError(f"estimate {name}: {_LATER[value.name]}.")
+            if occasion_arg(value) is not None:
+                if "[" in name:
+                    raise ValueError(
+                        f"estimate {name}: a spread between occasions for one entry of a "
+                        "parameter per category is not available yet."
+                    )
+                if _spread_zero(value):
+                    raise ValueError(
+                        f"estimate {name}: {name} varies between occasions but not between "
+                        "units (spread 0); give it a spread between units too (a small start "
+                        "will do)."
+                    )
             if _spread_zero(value):
                 self._params.append(_not_varying(name, value))
             else:
@@ -1032,6 +1061,10 @@ class Problem:
     def _varying(self) -> list[_Estimate]:
         return [d for d in self._params if isinstance(d, _Estimate) and d.dist is not None]
 
+    def _between_occasions(self) -> list[_Estimate]:
+        """The varying quantities with a spread between occasions."""
+        return [d for d in self._varying() if occasion_arg(d.dist) is not None]
+
     def _fit_names(self) -> set[str]:
         """Names declared by estimate or fix (model parameters and new quantities)."""
         return {d.name for d in self._params}
@@ -1176,6 +1209,37 @@ class Problem:
                 f"unit {self._unit}: the data have no column "
                 f"'{self._unit}'.{nearest(self._unit, columns)}",
             )
+        # a spread between occasions needs an occasion column, and the column needs one
+        occasional = self._between_occasions()
+        if occasional and self._occasion is None:
+            col = "OCC" if "OCC" in columns else "<column>"
+            d = occasional[0]
+            add(
+                d,
+                f"{d.name} varies between occasions ({occasion_arg(d.dist)[0]}), but no "
+                f"occasion is named; add: occasion {col}",
+            )
+        if self._occasion is not None:
+            if not occasional:
+                add(
+                    self._occasion_origin,
+                    f"occasion {self._occasion}: no quantity varies between occasions; give one "
+                    "a spread between occasions (estimate CL ~ lognormal(median=..., sdlog=..., "
+                    "sdlog_occasion=0.1)), or leave out the occasion line.",
+                )
+            if self._occasion == self._unit:
+                add(self._occasion_origin, "the occasion and the unit are the same column.")
+            elif df is not None and self._occasion not in columns:
+                add(
+                    self._occasion_origin,
+                    f"occasion {self._occasion}: the data have no column "
+                    f"'{self._occasion}'.{nearest(self._occasion, columns)}",
+                )
+            elif df is not None:
+                U.occasion_problems(
+                    df, self._unit if self._unit in columns else None, self._occasion, add,
+                    self._occasion_origin or self._data,
+                )  # fmt: skip
 
         # correlations: between varying parameters, each pair once
         pairs: dict[frozenset, _Correlate] = {}
@@ -1485,6 +1549,7 @@ class Problem:
             censors={_key(c.lhs): (c.below, c.where, c.above) for c in self._censors},
             covariates=self._covariates(),
             reads={o: self._m.reads(o) for o in self._m.observables},
+            occasion=self._occasion,
         )
 
     def _build(self, add) -> list[U.Unit]:
@@ -1857,10 +1922,16 @@ class Problem:
         if df is not None:
             built = self._build(lambda decl, msg: None)
             empty = n_units - len(built)
+            occ = ""
+            if self._occasion is not None and built:
+                counts = sorted({len(u.occasions) for u in built})
+                span = str(counts[0]) if len(counts) == 1 else f"{counts[0]} to {counts[-1]}"
+                occ = f"; occasions {self._occasion}: {span} per unit"
             row(
                 "units",
                 (f"{unit}: {n_units} units" if unit else "none named: all rows are one unit")
-                + (f", {empty} without linked measurements (not fitted)" if empty else ""),
+                + (f", {empty} without linked measurements (not fitted)" if empty else "")
+                + occ,
             )
             for x in self._links:
                 rows = self._rows_of(x, df)
@@ -2036,6 +2107,8 @@ class Problem:
                 lines.append(f'data "{self._data.source}"' + (f" with {cols}" if cols else ""))
         if self._unit is not None:
             lines.append(f"unit {self._unit}")
+        if self._occasion is not None:
+            lines.append(f"occasion {self._occasion}")
         for d in self._doses:
             if d.cmt is not None:
                 lines.append(
@@ -2115,6 +2188,7 @@ class Problem:
             self._m.hash,
             self._data,
             self._unit,
+            self._occasion,
             tuple(self._doses),
             self._links,
             self._params,

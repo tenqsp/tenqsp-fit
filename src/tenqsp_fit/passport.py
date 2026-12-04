@@ -291,8 +291,8 @@ def _tenqsp_reports(result) -> tuple[list[str], dict]:
     out += [f"  {i}" for i in issues]
     data["validate"] = issues
     try:
-        sol, unit = _solve_one_unit(result)
-        diag = m.diagnostics(sol)
+        sol, unit, solved = _solve_one_unit(result)
+        diag = solved.diagnostics(sol)
         lines = [str(i) for i in diag.issues]
         closure = max(sol.ledger.check().values(), default=0.0) if sol.ledger else float("nan")
         out.append(f"diagnostics() for unit {unit} at the estimate: "
@@ -339,6 +339,6 @@ def _solve_one_unit(result):
 
     if isinstance(sc.regimen, tq.Regimen):
         kw["regimen"] = sc.regimen
-    sol = result.problem.model.solve((start, float(times.max())), params=params,
-                                     times=times, **kw)  # fmt: skip
-    return sol, cond.units[0]
+    model = getattr(cond, "_model", result.problem.model)  # with occasions: as the fit runs it
+    sol = model.solve((start, float(times.max())), params=params, times=times, **kw)
+    return sol, cond.units[0], model

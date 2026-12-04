@@ -553,9 +553,15 @@ class Result:
                 return ""
             if key not in other:
                 return ""
+            occasion = key.endswith("_occasion")  # the same spread: between units, or occasions
+
+            def text(k, v):
+                k = k.removesuffix("_occasion")
+                return f"cv {100 * v:.3g} %" if k == "cv" else f"{k} {v:.4g}"
+
             return ", ".join(
-                f"cv {100 * v:.3g} %" if k == "cv" else f"{k} {v:.4g}"
-                for k, v in other.items() if k != key
+                text(k, v) for k, v in other.items()
+                if k != key and k.endswith("_occasion") == occasion
             )  # fmt: skip
         return ""
 
@@ -574,7 +580,8 @@ class Result:
         obj = getattr(self.objective, "_cond", self.objective)  # laplace: the unit-level one
         env = obj._unit_values(jnp.asarray(self.x, dtype=jnp.float64))  # scores 0: typical
         info = self.problem._m
-        names = [n for n in info.params if n in env and (n in obj._wrt or n in obj._fixed)]
+        named = getattr(obj, "_wrt_named", obj._wrt)
+        names = [n for n in info.params if n in env and (n in named or n in obj._fixed)]
         ids = [u.id for u in obj._units]
         if unit is None:
             differ = [n for n in names if not np.all(np.asarray(env[n]) == np.asarray(env[n])[0])]

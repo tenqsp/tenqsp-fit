@@ -175,6 +175,48 @@ estimate CL ~ lognormal(median=0.04, sdlog=w)
 estimate w = 0.4
 ```
 
+## Variability between occasions
+
+When each unit is studied over several periods (occasions: a dose and its samples, a week of
+treatment), a parameter can also differ from one occasion to the next within a unit, as
+NONMEM's inter-occasion variability (IOV). Name the occasion column and give the parameter a
+spread between occasions:
+
+```text
+unit ID
+occasion OCC
+estimate CL ~ lognormal(median=0.13, sdlog=0.3, sdlog_occasion=0.1)
+estimate V ~ lognormal(median=8, sdlog=0.2)        # no spread between occasions
+```
+
+Each occasion of each unit then has its own effect, drawn from the same distribution, on top
+of the unit's own: on the log scale, \(\log \mathrm{CL}_{ik} = \log \mathrm{median} +
+\text{sdlog}\, z_i + \text{sdlog\_occasion}\, \kappa_{ik}\), with \(z_i\) and every
+\(\kappa_{ik}\) standard normal and independent (NONMEM's `$OMEGA BLOCK(1) SAME`, one per
+occasion; Monolix's IOV). The spread between occasions is estimated like any other spread,
+`CL.sdlog_occasion` in the results; it can be fixed, `sdlog_occasion=fix(0.1)`.
+
+| Family | Spread between occasions |
+|---|---|
+| `lognormal` | `sdlog_occasion` or `cv_occasion` |
+| `normal` | `sd_occasion` or `var_occasion` |
+| `logitnormal` | `sdlogit_occasion` |
+
+An occasion starts at its first record (a dose or a measurement) in the data; the value
+changes there within the unit's one run, and the state carries over from the occasion
+before, so a dose still in the body from an earlier occasion is accounted for. A
+measurement recorded with the earlier occasion at the same time (a trough sampled before the
+dose that opens the next occasion) keeps the earlier occasion's values, as in NONMEM. Within
+a unit each occasion is one stretch of time; the occasions need not be numbered from 1, and
+units may have different numbers of them ([the data](data.md#occasions)). A formula of the
+fit that uses the parameter (`CL_i = CL*(WT/70)^0.75`) changes with it.
+
+`laplace`, `saem` and `nuts` all fit occasions. `result.individual()` gives each unit's
+values per occasion (`CL@1`, `CL@2`, ...), and `result.shrinkage` the shrinkage of the
+occasion effects (`CL between occasions`), pooled over the occasions the units have. With
+occasions, the units run on TenQSP's JAX backend (its native one does not take a value that
+changes in time yet), which makes a fit slower.
+
 ## Parameters per category
 
 A model parameter with one value per category, such as `param k[strain] = {S: 1e-8, R: 1e-10}`
