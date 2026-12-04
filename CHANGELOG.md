@@ -3,7 +3,9 @@
 All notable changes to this project are documented here. The project follows semantic
 versioning; `0.x` releases may change the API.
 
-## [Unreleased]
+## [0.5.0] — 2026-12-04
+Variability between occasions (IOV) and sandwich standard errors, both checked against
+NONMEM 7.6. Needs TenQSP 0.9.4, on whose native backend fits with occasions run.
 
 ### Added
 - **Sandwich standard errors**: `options se=sandwich` gives NONMEM's default covariance step,
@@ -24,7 +26,11 @@ versioning; `0.x` releases may change the API.
   it; `result.individual()` gives each occasion's values (`CL@1`, `CL@2`), and
   `result.shrinkage` the occasion effects' shrinkage. Checked against NONMEM 7.6 (FOCE-I,
   `validation/occasions`): −2LL −76.236 against NONMEM's −76.226, the same estimates and
-  standard errors to three digits. A fit with occasions runs on TenQSP's JAX backend.
+  standard errors to three digits. A fit with occasions runs on TenQSP's native backend
+  (TenQSP 0.9.4): on that example FOCE-I takes 68 s and SAEM 139 s.
+
+### Changed
+- Needs TenQSP 0.9.4 or later.
 
 ## [0.4.0] — 2026-12-03
 Population fits by SAEM, as Monolix, with standard errors by Louis' formula and the exact

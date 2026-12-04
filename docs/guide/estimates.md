@@ -214,8 +214,7 @@ fit that uses the parameter (`CL_i = CL*(WT/70)^0.75`) changes with it.
 `laplace`, `saem` and `nuts` all fit occasions. `result.individual()` gives each unit's
 values per occasion (`CL@1`, `CL@2`, ...), and `result.shrinkage` the shrinkage of the
 occasion effects (`CL between occasions`), pooled over the occasions the units have. With
-occasions, the units run on TenQSP's JAX backend (its native one does not take a value that
-changes in time yet), which makes a fit slower.
+occasions, the units run on TenQSP's native backend, as other fits do.
 
 ## Parameters per category
 

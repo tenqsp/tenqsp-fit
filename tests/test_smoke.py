@@ -4,4 +4,4 @@ import tenqsp_fit
 
 
 def test_imports():
-    assert tenqsp_fit.__version__ == "0.4.1.dev0"
+    assert tenqsp_fit.__version__ == "0.5.0"
