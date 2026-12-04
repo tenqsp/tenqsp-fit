@@ -435,43 +435,74 @@ def _optima(result) -> list[Finding]:
 
 
 def _replicates(result) -> list[Finding]:
-    """method saem: do the replicates agree (within the standard errors), is the
-    importance-sampling -2LL precise (each unit's effective sample size)?"""
+    """method saem: did the replicates reach the same fit, and do those that did agree (within
+    the standard errors)? Is the importance-sampling -2LL precise (each unit's effective
+    sample size)? A replicate whose -2LL is more than CHI2_95 above the best has not reached
+    it: SAEM converges slowly from some starts (seen on warfarin with combined1, along the
+    split of the error between its two parts; FOCE-I from there goes straight to the best).
+    Running longer seldom helps such a replicate; the replicates that reached the best check
+    it."""
+    from .results import CHI2_95
+
     out = []
     tab = result.starts
     names = list(result.names)
     se = np.asarray(getattr(result, "se", np.full(len(names), np.nan)), float)
     vals = tab[names].to_numpy(float)
     if len(tab) > 1:
-        spread = vals.max(0) - vals.min(0)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            ratio = spread / se
-        bad = [(names[i], float(ratio[i])) for i in np.argsort(-ratio)
-               if np.isfinite(ratio[i]) and ratio[i] > 1]  # fmt: skip
         v = tab["-2LL"].to_numpy(float)
-        d = float(np.nanmax(v) - np.nanmin(v))
-        ev = {"spread / SE": {n: float(r) for n, r in zip(names, ratio, strict=True)},
-              "-2LL spread": d}  # fmt: skip
-        if bad:
+        best = int(np.nanargmin(v))
+        at = np.isfinite(v) & (v - v[best] <= CHI2_95)
+        d = float(np.nanmax(v[at]) - v[best])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratio = (vals[at].max(0) - vals[at].min(0)) / se
+            apart = np.abs(vals - vals[best]) / se
+        ev = {
+            "-2LL": [float(a) for a in v],
+            "reached the best": [bool(a) for a in at],
+            "spread / SE": {n: float(r) for n, r in zip(names, ratio, strict=True)},
+        }
+        behind = [i for i in range(len(v)) if not at[i]]
+        if behind:
+            reps = ", ".join(f"{int(tab['start'].iloc[i])} (+{v[i] - v[best]:.2f})"
+                             for i in behind)  # fmt: skip
+            far = np.nanmax(apart[behind], axis=0)
+            most = [(names[k], float(far[k])) for k in np.argsort(-np.nan_to_num(far))[:3]
+                    if np.isfinite(far[k]) and far[k] > 1]  # fmt: skip
+            how = (", most in " + ", ".join(f"{n} ({r:.1f} SE)" for n, r in most)) if most else ""
+            n_at = int(at.sum())
+            s, its = ("s", "their") if len(behind) > 1 else ("", "its")
+            out.append(Finding(
+                "replicates", "warning" if n_at < 2 else "note",
+                f"{n_at} of {len(tab)} replicates reached the best fit; replicate{s} {reps} "
+                f"ended above it, -2LL more than {CHI2_95:.2f} higher{how}: SAEM had not "
+                f"reached the best from {its} start{s} (or found another optimum). The best is "
+                "reported.",
+                ("one replicate alone reached the best: run more replicates (method saem "
+                 "replicates=6) to check it, or method laplace from these estimates to check "
+                 "that it is a minimum." if n_at < 2 else ""),
+                ev))  # fmt: skip
+        bad = [(names[k], float(ratio[k])) for k in np.argsort(-np.nan_to_num(ratio))
+               if np.isfinite(ratio[k]) and ratio[k] > 1]  # fmt: skip
+        if at.sum() < 2:
+            pass
+        elif bad:
             which = ", ".join(f"{n} ({r:.1f} SE)" for n, r in bad[:4])
             out.append(Finding(
                 "replicates", "warning",
-                f"the {len(tab)} replicates disagree by more than a standard error: {which}; "
-                f"their -2LL differ by up to {d:.2f}. The one with the lowest -2LL is reported.",
+                f"the {int(at.sum())} replicates that reached the best fit disagree by more "
+                f"than a standard error: {which}; their -2LL differ by up to {d:.2f}. The one "
+                "with the lowest -2LL is reported.",
                 "run longer (method saem explore=600 smooth=400) or more replicates; a "
                 "quantity that stays apart may not be determined by the data (result.profile "
                 "is not available after saem: refit with method laplace and profile it).",
                 ev))  # fmt: skip
         else:
-            out.append(
-                Finding(
-                    "replicates",
-                    "note",
-                    f"the {len(tab)} replicates agree within "
-                    f"the standard errors; -2LL within {d:.2f}.",
-                    evidence=ev,
-                )
-            )
+            out.append(Finding(
+                "replicates", "note",
+                f"the {int(at.sum())} replicates that reached the best fit agree within the "
+                f"standard errors; -2LL within {d:.2f}.",
+                evidence=ev))  # fmt: skip
     ess = np.asarray(getattr(result, "ess_units", []), float)
     if ess.size and np.nanmin(ess) < LOW_ESS:
         low = int(np.sum(ess < LOW_ESS))

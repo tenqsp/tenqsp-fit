@@ -21,7 +21,7 @@ On the method line, as for `nuts`:
 
 | Option | Default | |
 |---|---|---|
-| `explore` | 150 | iterations of the exploration (step 1); extended by 100 at a time, to 3 times, while a population value still drifts |
+| `explore` | 150 | iterations of the exploration (step 1); extended by 100 at a time, to 3 times, while the fit to the data still improves (the chains' −2LL of the data given their units' values still falls over the last 100 iterations) |
 | `smooth` | 100 | iterations of the smoothing (step 1/k) |
 | `replicates` | 3 | independent runs from dispersed starts, in the same batched runs |
 | `chains` | ceil(50 / units) | chains per unit |
@@ -110,8 +110,12 @@ During the exploration a spread or an error SD falls by at most 5 % per iteratio
 - `result.profile()` is not available after `saem`: refit with `laplace` from the SAEM
   estimates and profile that fit.
 
-The [doctor](../guide/doctor.md) checks that the replicates agree within the standard
-errors, warns when a unit's effective sample size is below 50, and reports the gap between
+The [doctor](../guide/doctor.md) checks that the replicates reach the same fit and agree
+within the standard errors. A replicate whose −2LL ends more than 3.84 above the best has
+not reached it: SAEM converges slowly from some starts (on warfarin with `combined1`, about
+one replicate in seven stays where the error is nearly all proportional; FOCE-I from there
+goes straight to the best fit, and running longer does not help). It is named, and left out
+of the comparison; the doctor warns when only one replicate reached the best. It warns when a unit's effective sample size is below 50, and reports the gap between
 FOCE-I's −2LL and the exact one.
 
 ## The exact −2LL after laplace

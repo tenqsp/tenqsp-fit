@@ -288,3 +288,26 @@ def test_a_positive_quantity_with_a_normal_prior_is_not_noted(tmp_path):
     """A rate with prior normal(mean=0.05, sd=0.01): almost no weight below 0, no note."""
     p = problem(tmp_path, extra="prior CL ~ normal(mean=0.05, sd=0.01)\n")
     assert Dr._scales(_scales_of(p)) == []
+
+
+def _replicates(m2ll, rows, se=(0.1, 0.01)):
+    starts = pd.DataFrame({"start": range(1, len(m2ll) + 1), "-2LL": m2ll,
+                           "a": [r[0] for r in rows], "b": [r[1] for r in rows]})  # fmt: skip
+    return Dr._replicates(SimpleNamespace(starts=starts, names=["a", "b"], se=np.array(se)))
+
+
+def test_replicates_that_reached_the_best_are_compared():
+    """A replicate more than 3.84 above the best has not reached it (SAEM from its start):
+    it is named, and left out of the comparison by standard errors."""
+    (f, g) = _replicates([639.1, 669.0, 639.3], [(1.0, 0.05), (2.0, 0.09), (1.05, 0.051)])
+    assert f.severity == "note" and "2 of 3 replicates reached the best fit" in f.message
+    assert "replicate 2 (+29.90)" in f.message and "most in a (10.0 SE), b (4.0 SE)" in f.message
+    assert g.severity == "note" and "the 2 replicates that reached the best fit agree" in g.message
+    (f,) = _replicates([639.1, 669.0, 657.2], [(1.0, 0.05), (2.0, 0.09), (1.5, 0.07)])
+    assert f.severity == "warning" and "replicates 2 (+29.90), 3 (+18.10)" in f.message
+    assert "replicates=6" in f.remedy
+    (g,) = _replicates([639.1, 640.0, 639.3], [(1.0, 0.05), (1.3, 0.05), (1.05, 0.05)])
+    assert (
+        g.severity == "warning"
+        and "disagree by more than a standard error: a (3.0 SE)" in g.message
+    )
