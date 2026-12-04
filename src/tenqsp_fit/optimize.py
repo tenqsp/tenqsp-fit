@@ -72,6 +72,7 @@ GTOL = 1e-3  # L-BFGS-B: the largest projected derivative of -2LL (estimation sc
 # on -2LL and on the parameters a 16-start fit spent 65 % of 11 h lowering -2LL by < 1
 F_TOL = 1e-4
 STALL = 5
+SANDWICH = "the sandwich H^-1 S H^-1, S from each unit's gradient (NONMEM's default $COV)"
 SINGULAR = 1e-12  # Hessian eigenvalue ratio below which it is singular (no standard errors)
 
 
@@ -326,7 +327,7 @@ def _inverse(H, keep) -> np.ndarray | None:
 
 
 def covariance(
-    value, u, sc, *, gradient=None, hessian=None, held=(), names=None, near_zero=()
+    value, u, sc, *, gradient=None, hessian=None, held=(), names=None, near_zero=(), scores=None
 ) -> dict:
     """Standard errors from the Hessian of -2LL on the estimation scale, by central
     differences of the values (or of a ``gradient``, when there is one; NONMEM's covariance
@@ -336,11 +337,13 @@ def covariance(
     differences). ``near_zero``: spreads near 0 without information, held as ``held``.
     ``held``: the indices of estimates at a bound (``near_bounds``);
     they have no standard error, the others' come from the Hessian without them (held where
-    they are), and ``covariance_status`` names them."""
+    they are), and ``covariance_status`` names them. ``scores``: each unit's gradient of its
+    term of -2LL (units, p): the sandwich ``H^-1 S H^-1``, S the sum of the scores' outer
+    products (NONMEM's default ``$COV``), in place of ``2 H^-1``."""
     u = np.asarray(u, float)
     p, h = len(u), FD_STEP
     if hessian is not None:
-        return _from_hessian(np.asarray(hessian, float), u, sc, held, names, near_zero)
+        return _from_hessian(np.asarray(hessian, float), u, sc, held, names, near_zero, scores)
     E = np.eye(p) * h
     workers = ThreadPoolExecutor(max_workers=max(1, min(4 * p, os.cpu_count() or 1)))
     try:
@@ -370,17 +373,26 @@ def covariance(
                 k += 4
         H = np.triu(H) + np.triu(H, 1).T
     workers.shutdown()
-    return _from_hessian(H, u, sc, held, names, near_zero)
+    return _from_hessian(H, u, sc, held, names, near_zero, scores)
 
 
-def _from_hessian(H, u, sc, held, names, near_zero=()) -> dict:
-    """``covariance`` from the Hessian of -2LL on the estimation scale."""
+def _from_hessian(H, u, sc, held, names, near_zero=(), scores=None) -> dict:
+    """``covariance`` from the Hessian of -2LL on the estimation scale (and, with
+    ``scores``, the units' gradients: the sandwich)."""
     p = len(u)
     H = 0.5 * (H + H.T)
     near_zero = sorted(set(near_zero) - set(held))
     held = sorted(set(held))
     keep = [i for i in range(p) if i not in held and i not in near_zero]
     cov_u, status = _inverse(H, keep), "ok"
+    if cov_u is not None and scores is not None:
+        G = np.asarray(scores, float)[:, keep]
+        Hinv = 0.5 * cov_u[np.ix_(keep, keep)]  # H^-1 over keep
+        ck = Hinv @ (G.T @ G) @ Hinv
+        if np.all(np.isfinite(ck)) and np.all(np.diag(ck) > 0):
+            cov_u[np.ix_(keep, keep)] = 0.5 * (ck + ck.T)
+        else:
+            cov_u = None
 
     def which(ids):
         return ", ".join(f"no. {i + 1}" if names is None else names[i] for i in ids)

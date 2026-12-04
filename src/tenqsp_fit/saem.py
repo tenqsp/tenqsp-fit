@@ -59,6 +59,7 @@ from .laplace import INNER_MAXITER
 from .live import default_progress
 from .optimize import (
     NOT_ASKED,
+    SANDWICH,
     _Progress,
     _Run,
     covariance,
@@ -709,7 +710,9 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
         cov = no_covariance(p, None if with_se else NOT_ASKED)
     else:  # standard errors by Louis' formula, from the importance draws
         held = [names.index(nm) for nm in near_bounds(names, x_best, bounds_written)]
-        cov, se_draws, se_mc = louis_covariance(eng, x_best, *draws[best], held, names)
+        sandwich = problem._options.get("se", "hessian") == "sandwich"
+        cov, se_draws, se_mc = louis_covariance(eng, x_best, *draws[best], held, names,
+                                                sandwich=sandwich)  # fmt: skip
     timing["standard errors"] = time.perf_counter() - t1
     shrink = obj._cond.shrinkage(Zm)
     notes = []
@@ -722,7 +725,8 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
                     m2ll_se=float(ses[best]), ess=float(ess_min[best]),
                     ess_units=np.asarray(ess_units[best]),
                     foce_m2ll=float(foce), conditional_means=means[best],
-                    se_from=_se_from(se_draws, se_mc),
+                    se_from=_se_from(se_draws, se_mc,
+                                     problem._options.get("se", "hessian") == "sandwich"),
                     saem={"chains": C, "explore": state["explore"], "smooth": K2,
                           "replicates": Rn, "samples": samples, "runs": eng.runs,
                     "SE draws": se_draws, "SE Monte Carlo error": se_mc,
@@ -734,9 +738,12 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
     return result
 
 
-def _se_from(draws, mc) -> str:
+def _se_from(draws, mc, sandwich: bool = False) -> str:
     """How the standard errors were computed, for the result's summary."""
     text = f"Louis' formula on {draws} importance draws at the estimates (as Monolix)"
+    if sandwich:
+        text = (f"{SANDWICH}, H by Louis' formula and the units' scores from {draws} "
+                "importance draws at the estimates")  # fmt: skip
     if np.isfinite(mc):
         text += f"; Monte Carlo error up to {100 * mc:.0f} % of a standard error"
     return text
@@ -894,6 +901,13 @@ class Louis:
     def draws(self) -> int:
         return sum(r["S"] for r in self.rounds)
 
+    def scores(self, leave_out=None) -> np.ndarray:
+        """Each unit's expected gradient of C given its data (units, p), from every round so
+        far (but round ``leave_out``): by Fisher's identity, the gradient of its term of
+        -2LL (the sandwich's scores)."""
+        rs = [r for k, r in enumerate(self.rounds) if k != leave_out]
+        return sum(r["G1"] for r in rs) / sum(r["W"] for r in rs)[:, None]
+
     def hessian(self, leave_out=None) -> np.ndarray:
         """H from every round so far (but round ``leave_out``)."""
         err, J = self.err, self.J
@@ -918,13 +932,15 @@ class Louis:
         return 0.5 * (H + H.T)
 
 
-def louis_covariance(eng: Engine, x, first, more, held, names):
+def louis_covariance(eng: Engine, x, first, more, held, names, sandwich: bool = False):
     """Standard errors by Louis' formula: the first round of draws ``first`` (draws,
     log-weights), then further rounds from ``more()`` until the Hessian is positive definite
     and the Monte Carlo error of every standard error of a determined quantity (below
     LOUIS_DETERMINED on the estimation scale), by a jackknife over the rounds, is below
     LOUIS_TOL of it; LOUIS_MIN_ROUNDS to LOUIS_MAX_ROUNDS rounds. A spread without
     information (near 0, a boundary) gets no standard error, as an estimate at a bound.
+    ``sandwich``: ``H^-1 S H^-1``, S from each unit's expected score given its data (the
+    gradient of its term of -2LL, by Fisher's identity) from the same draws.
     Returns (covariance dict, draws used, the largest Monte Carlo error of a determined
     standard error as a fraction of it; NaN if not computed)."""
     sc = eng.sc
@@ -932,12 +948,14 @@ def louis_covariance(eng: Engine, x, first, more, held, names):
     spreads = [i for i in eng.anneal_idx if i not in held and i not in eng.err_idx]
     near = [i for i in spreads if abs(float(x[i])) < SPREAD_NEAR_0]
 
-    def cov_of(H, hold=None):  # hold: whether the spreads near 0 are held (None: if needed)
+    def cov_of(H, hold=None, leave_out=None):  # hold: the spreads near 0 held (None: if need)
+        S = acc.scores(leave_out) if sandwich else None
         if not hold:
-            cov = covariance(None, u, sc, hessian=H, held=held, names=names)
+            cov = covariance(None, u, sc, hessian=H, held=held, names=names, scores=S)
             if hold is False or not cov["covariance_status"].startswith("failed") or not near:
                 return cov, False
-        return covariance(None, u, sc, hessian=H, held=held, names=names, near_zero=near), True
+        return covariance(None, u, sc, hessian=H, held=held, names=names, near_zero=near,
+                          scores=S), True  # fmt: skip
 
     acc = Louis(eng, x)
     acc.add(*first)
@@ -951,7 +969,7 @@ def louis_covariance(eng: Engine, x, first, more, held, names):
             # the Monte Carlo error of each standard error: jackknife over the rounds
             loo = []
             for k in range(K):
-                c, _ = cov_of(acc.hessian(leave_out=k), hold)
+                c, _ = cov_of(acc.hessian(leave_out=k), hold, leave_out=k)
                 loo.append(np.sqrt(np.diag(np.asarray(c["cov_u"], float))))
             loo = np.array(loo)
             mc = np.sqrt((K - 1) / K * np.sum((loo - loo.mean(0)) ** 2, axis=0))

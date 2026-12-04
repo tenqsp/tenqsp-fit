@@ -76,6 +76,7 @@ from .optimize import (
     DEFAULT_MAXITER,
     FAILED_KEPT,
     NOT_ASKED,
+    SANDWICH,
     _Progress,
     _Run,
     covariance,
@@ -308,15 +309,30 @@ class Laplace:
         logdetH = 2.0 * jnp.sum(jnp.log(jnp.diagonal(C_H, axis1=1, axis2=2)), axis=1)
         value = jnp.sum(g + logdetH) + self.n * logdetR
         p = u.shape[0]
-        none = (jnp.zeros(p), jnp.zeros((self.n, self.q, p)))
+        none = (jnp.zeros((self.n, p)), jnp.zeros((self.n, self.q, p)))
+        grad, dz = jax.lax.cond(want, lambda: self._unit_gradients(u, Z), lambda: none)
+        return value, Z, jnp.sum(grad, axis=0), dz, it
+
+    def _unit_gradients(self, u, Z):
+        """Each unit's gradient of its term of -2LL (units, p) and the modes' derivative by u:
+        automatic through quadratic predictions when the solver gives second derivatives,
+        else by differences."""
         if self._quadratic:
             try:
-                grad, dz = jax.lax.cond(want, lambda: self._gradient_quadratic(u, Z), lambda: none)
-                return value, Z, grad, dz, it
+                return self._gradient_quadratic(u, Z)
             except (ValueError, NotImplementedError):  # no second derivatives from the solver
                 self._quadratic = False
-        grad, dz = jax.lax.cond(want, lambda: self._gradient(u, Z), lambda: none)
-        return value, Z, grad, dz, it
+        return self._gradient(u, Z)
+
+    def unit_gradients(self, u, Z) -> np.ndarray:
+        """Each unit's gradient of its term of -2LL (units, p) at u (estimation scale), the
+        modes ``Z`` given: the scores of the sandwich covariance (``options se=sandwich``)."""
+        if not hasattr(self, "_unit_gradients_jit"):
+            cond = self._cond
+            fn = jax.jit(cond._tolerant(lambda u, Z: self._unit_gradients(u, Z)[0]))
+            self._unit_gradients_jit = lambda u, Z: fn(u, Z, tol=cond._tol0)
+        u = jnp.asarray(u, dtype=jnp.float64)
+        return np.asarray(self._unit_gradients_jit(u, jnp.asarray(Z, dtype=jnp.float64)))
 
     def _quadratic_of(self, x, Z):
         """Each unit's predictions as a quadratic in its model parameters around their values
@@ -345,8 +361,9 @@ class Laplace:
         return f
 
     def _gradient_quadratic(self, u, Z):
-        """The gradient by the implicit function theorem (module notes) at the modes Z, every
-        derivative automatic through the units' quadratic predictions: one run."""
+        """Each unit's gradient of its term of -2LL (units, p) by the implicit function
+        theorem (module notes) at the modes Z, every derivative automatic through the units'
+        quadratic predictions: one run; and the modes' derivative by u."""
         sc, mp = self.scales, self._cond._model_params
         fq = self._quadratic_of(to_x(u, sc), Z)
         Ez = jnp.eye(self.q)[:, None, :] * jnp.ones((1, self.n, 1))
@@ -369,17 +386,18 @@ class Laplace:
             F = L + jnp.sum((Z_ @ Rinv) * Z_, axis=1) + logdetH + logdetR
             return F, 0.5 * gradL + Z_ @ Rinv
 
-        dF_du = jax.grad(lambda v: jnp.sum(FG(v, Z)[0]))(u)
+        dF_du = jax.jacfwd(lambda v: FG(v, Z)[0])(u)  # (units, p)
         dF_dz = jax.grad(lambda Zz: jnp.sum(FG(u, Zz)[0]))(Z)  # (units, q)
         dG_du = jax.jacfwd(lambda v: FG(v, Z)[1])(u)  # (units, q, p)
         Hz = jax.vmap(lambda e: jax.jvp(lambda Zz: FG(u, Zz)[1], (Z,), (e,))[1])(Ez)
         Hz = jnp.transpose(Hz, (1, 2, 0))  # (units, q, q)
         Hz = 0.5 * (Hz + jnp.swapaxes(Hz, 1, 2))
         dz_du = -jnp.linalg.solve(Hz, dG_du)
-        return dF_du + jnp.einsum("nk,nkp->p", dF_dz, dz_du), dz_du
+        return dF_du + jnp.einsum("nk,nkp->np", dF_dz, dz_du), dz_du
 
     def _gradient(self, u, Z):
-        """The gradient by the implicit function theorem at the modes Z, each derivative a
+        """Each unit's gradient (units, p) by the implicit function theorem at the modes Z,
+        and the modes' derivative by u; each derivative a
         central difference of first derivatives at fixed scores (no inner fit), all in one
         batched call: 2 p + 2 q evaluations. For models with many parameters set by the fit
         (module notes)."""
@@ -391,13 +409,13 @@ class Laplace:
         x = to_x(u, sc)
         Fz, Gz = jax.vmap(lambda Zk: self._FG(x, Zk))(jnp.concatenate([Z + Ez, Z - Ez]))
         q = self.q
-        dF_du = (jnp.sum(Fx[:p], axis=1) - jnp.sum(Fx[p:], axis=1)) / (2 * h)  # (p,)
+        dF_du = ((Fx[:p] - Fx[p:]) / (2 * h)).T  # (units, p)
         dG_du = (Gx[:p] - Gx[p:]) / (2 * h)  # (p, units, q)
         dF_dz = (Fz[:q] - Fz[q:]) / (2 * h)  # (q, units)
         Hz = jnp.transpose((Gz[:q] - Gz[q:]) / (2 * h), (1, 2, 0))  # (units, q, q)
         Hz = 0.5 * (Hz + jnp.swapaxes(Hz, 1, 2))
         dz_du = -jnp.linalg.solve(Hz, jnp.transpose(dG_du, (1, 2, 0)))  # (units, q, p)
-        return dF_du + jnp.einsum("kn,nkp->p", dF_dz, dz_du), dz_du
+        return dF_du + jnp.einsum("kn,nkp->np", dF_dz, dz_du), dz_du
 
     def evaluate(self, u, Z0=None, *, gradient: bool = True, tol=None):
         """-2LL at ``u`` (the estimation scale, ``self.scales``) with the modes from ``Z0``
@@ -631,6 +649,7 @@ def fit_laplace(problem, obj: Laplace, *, progress=None, with_se=True):
             Zs = Z + np.einsum("nkp,p->nk", dz, np.asarray(u) - u_best)
             return obj.evaluate(u, Zs)[2] + np.asarray(pen_grad(jnp.asarray(u)))
 
+        sandwich = opts.get("se", "hessian") == "sandwich"
         cov = covariance(
             None,
             u_best,
@@ -638,12 +657,14 @@ def fit_laplace(problem, obj: Laplace, *, progress=None, with_se=True):
             gradient=gradient,
             held=[names.index(n) for n in near_bounds(names, X[best], bounds_written)],
             names=names,
+            scores=obj.unit_gradients(u_best, Z) if sandwich else None,
         )
     shrink = obj._cond.shrinkage(Z)
     return finish(problem, obj, "laplace", "L-BFGS-B, FOCE-I", names, x0, sc, U_start, run_, final,
                   redrawn, bounds_written, t_start, rank=rank, modes=Z, shrinkage=shrink,
                   objective=obj, notes=[m for m in messages if m],
                   with_priors=None if penalty is None else float(rank[best]),
+                  se_from=SANDWICH if opts.get("se", "hessian") == "sandwich" else None,
                   **cov)  # fmt: skip
 
 

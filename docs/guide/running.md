@@ -81,6 +81,7 @@ or in Python, `problem.options(starts=4, seed=1, rtol=1e-8)`. Every option and i
 | `timeout` | off | a time limit, as above |
 | `cache` | `on` | keep the compiled model on disk, so the same problem fitted again does not compile (below) |
 | `backend` | `auto` | the solver: TenQSP's native CPU solver where the model allows it, else JAX (`native`, `jax` to choose; below) |
+| `se` | `hessian` | the standard errors: from the Hessian of −2LL (NONMEM's `$COV MATRIX=R`), or `sandwich`, \(H^{-1} S H^{-1}\) with S from each unit's gradient (NONMEM's default `$COV`; methods `laplace` and `saem`) |
 
 `method nuts` has its own options on the method line: `method nuts chains=4 warmup=1000
 samples=1000 target_accept=0.9` (those are the defaults; see [NUTS](../methods/nuts.md)), and
@@ -99,7 +100,7 @@ An option that does not exist is an error, with the nearest name:
 FitTextError The fit text has 1 problem:
 
 line 14: options start=4
-options: unknown option 'start'. Did you mean 'starts'? Options: rtol, atol, starts, seed, maxiter, progress, checks, timeout, cache.
+options: unknown option 'start'. Did you mean 'starts'? Options: rtol, atol, starts, seed, maxiter, progress, checks, timeout, cache, backend, se.
 ```
 
 ### Starts

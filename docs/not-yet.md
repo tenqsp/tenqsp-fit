@@ -50,7 +50,7 @@ something else.
 | ArviZ data after `optimize` and `laplace` | `result.table()`, `result.cov`, `result.corr`; `result.to_arviz()` after `nuts` |
 | the expected standard errors of a planned design, and comparing designs | simulate the design (`result.predict`, or TenQSP) and fit the simulated data |
 | confidence intervals of predictions after `optimize` and `laplace` beyond the standard errors | `result.predict()` gives intervals from the estimates' normal approximation, labelled approximate; after `nuts` they are posterior intervals |
-| the sandwich covariance (NONMEM's default `$COV`) | standard errors from the Hessian (`MATRIX=R`); a [profile likelihood](guide/results.md#profile-likelihood) where the curvature is not enough |
+| the sandwich covariance for `optimize` (one set of parameters) | standard errors from the Hessian; `options se=sandwich` works with `laplace` and `saem` |
 | bootstrap, stochastic simulation and estimation | — |
 
 See also [for NONMEM users](guide/nonmem.md).
