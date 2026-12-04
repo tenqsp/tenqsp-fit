@@ -6,6 +6,13 @@ versioning; `0.x` releases may change the API.
 ## [Unreleased]
 
 ### Added
+- **Sandwich standard errors**: `options se=sandwich` gives NONMEM's default covariance step,
+  \(H^{-1} S H^{-1}\) with S the sum of each unit's gradient of its term of −2LL times
+  itself, for `laplace` (the units' gradients by the implicit function theorem, as the
+  fit's) and `saem` (each unit's expected score from Louis' importance draws). Checked
+  against the exact likelihood of a linear model and against NONMEM 7.6's default `$COV`
+  (`validation/occasions`): FOCE-I's standard errors agree with NONMEM's to 0.02 %, SAEM's
+  within 3 %. The default stays the Hessian (`se=hessian`, `MATRIX=R`).
 - **Variability between occasions (IOV)**: `occasion OCC` names the occasion column, and a
   spread between occasions is one more argument of a distribution,
   `estimate CL ~ lognormal(median=0.13, sdlog=0.3, sdlog_occasion=0.1)` (`cv_occasion`;

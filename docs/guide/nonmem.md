@@ -142,8 +142,11 @@ other families than the lognormal (normal, logitnormal, exponential, Weibull); s
 positive quantities on the log scale, bounded ones on the logit scale. The 95 % intervals are
 symmetric on that scale and carried back, so they never cross 0 or a bound.
 
-**The covariance step.** Standard errors come from the Hessian of −2LL alone (NONMEM's
-`$COV MATRIX=R`), not NONMEM's default sandwich \(R^{-1} S R^{-1}\). They are computed after
+**The covariance step.** Standard errors come from the Hessian of −2LL (NONMEM's
+`$COV MATRIX=R`) by default. `options se=sandwich` gives NONMEM's default instead, the
+sandwich \(R^{-1} S R^{-1}\), with S from each unit's gradient of its term of −2LL (methods
+`laplace` and `saem`); it stays valid when the error model or the distributions between
+units are somewhat wrong, at the price of more noise with few units. They are computed after
 every fit; when the Hessian is not positive definite, the result and the doctor say so.
 
 **Shrinkage** is NONMEM's SD-based ETA shrinkage: \(1 - \mathrm{SD}(\hat\eta)/\omega\), here

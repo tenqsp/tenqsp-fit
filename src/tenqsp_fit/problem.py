@@ -54,7 +54,8 @@ METHOD_DEFAULTS = {
 CONSTANTS = {"e": "exp(1)"}  # names users may expect (TenQSP knows pi, not e)
 # options with their defaults (printed in the summary; rule: no silent defaults)
 OPTIONS = {"rtol": 1e-6, "atol": None, "starts": 1, "seed": 0, "maxiter": None, "progress": None,
-           "checks": "full", "timeout": None, "cache": "on", "backend": "auto"}  # fmt: skip
+           "checks": "full", "timeout": None, "cache": "on", "backend": "auto",
+           "se": "hessian"}  # fmt: skip
 
 
 class _Text(str):
@@ -1024,7 +1025,10 @@ class Problem:
         fit stops after the step each start is taking, as Ctrl-C does, and returns what it
         has, marked "stopped"; ``timeout=None``: no limit, as when it is left out),
         ``cache`` ("on" or "off", or True/False: JAX's compilation cache on disk, so a fit
-        run again compiles nothing; see the guide, Running a fit)."""
+        run again compiles nothing; see the guide, Running a fit), ``se`` ("hessian": the
+        standard errors from the Hessian of -2LL, NONMEM's ``$COV MATRIX=R``; or "sandwich":
+        ``H^-1 S H^-1`` with S from each unit's gradient, NONMEM's default ``$COV``; methods
+        laplace and saem)."""
         if "timeout" in options and options["timeout"] is None:
             options = {k: v for k, v in options.items() if k != "timeout"}
         for k, v in options.items():
@@ -1039,6 +1043,9 @@ class Problem:
             elif k == "progress":
                 if v not in ("text", "plot", "none"):
                     raise ValueError(f"options: progress is 'text', 'plot' or 'none', got {v!r}.")
+            elif k == "se":
+                if v not in ("hessian", "sandwich"):
+                    raise ValueError(f"options: se is 'hessian' or 'sandwich', got {v!r}.")
             elif k == "checks":
                 if v not in ("full", "quick"):
                     raise ValueError(f"options: checks is 'full' or 'quick', got {v!r}.")
@@ -1440,6 +1447,11 @@ class Problem:
                     "options starts: method saem runs replicates instead (method saem "
                     "replicates=3).",
                 )
+        if self._options.get("se", "hessian") == "sandwich" and self._method is not None:
+            meth = self._method.name
+            if meth not in ("laplace", "saem"):
+                add(None, f"options se=sandwich: for method laplace or saem (it needs each "
+                          f"unit's gradient of a population fit), not method {meth}.")  # fmt: skip
         if not self.estimated():
             out.append("nothing is estimated; add an estimate line.")
         return out

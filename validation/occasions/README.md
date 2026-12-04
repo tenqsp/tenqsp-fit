@@ -8,8 +8,9 @@ subjects (sdlog 0.3) and between occasions (sdlog 0.25); proportional error 10 %
 `reference_nonmem.csv`: NONMEM 7.6.0, FOCE with interaction, `iov.ctl` (the occasion effects
 `ETA(4)` and `ETA(5)` with `$OMEGA BLOCK(1) SAME`). Variances as NONMEM reports them (OMEGA,
 SIGMA: `Cp.var` is the square of the proportional SD); standard errors from the R matrix
-(`$COVARIANCE MATRIX=R`), as tenqsp-fit's. OFV −1178.952; −2LL with the constant
-(+ 600 log 2π) −76.226.
+(`$COVARIANCE MATRIX=R`), as tenqsp-fit's default; `se_sandwich` from NONMEM's default
+covariance step (`$COVARIANCE`, the sandwich \(R^{-1} S R^{-1}\)), as tenqsp-fit's
+`options se=sandwich`. OFV −1178.952; −2LL with the constant (+ 600 log 2π) −76.226.
 
 The same fit in tenqsp-fit:
 
