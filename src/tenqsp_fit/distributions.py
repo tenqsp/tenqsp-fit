@@ -110,6 +110,15 @@ _LATER = {
 }
 # a spread of 0 means "does not vary" (estimate x ~ normal(mean=0.75, sd=0))
 SPREADS = ("sd", "var", "cv", "sdlog", "sdlogit")
+# the spread between occasions, written after the spread between units with "_occasion"
+# (lognormal(median=0.13, sdlog=0.3, sdlog_occasion=0.1)); normal on the same scale as the
+# spread between units, so for the families that are normal on a transformed scale
+OCCASION = "_occasion"
+OCCASION_SPREADS = {
+    "normal": ("sd", "var"),
+    "lognormal": ("sdlog", "cv"),
+    "logitnormal": ("sdlogit",),
+}
 _POSITIVE = {
     "sd", "var", "cv", "sdlog", "sdlogit", "rate", "shape", "scale", "alpha", "beta",
     "concentration",
@@ -142,6 +151,11 @@ def _arg_text(v) -> str:
 def _make(name: str, kwargs: dict, *, formulas: bool = True) -> Distribution:
     combos = _COMBOS[name]
     known = sorted({k for c in combos for k in c})
+    kwargs = dict(kwargs)
+    occasion = [k for k in kwargs if k.endswith(OCCASION)]
+    extra = _occasion_arg(name, occasion, kwargs) if occasion else None
+    for k in occasion:
+        del kwargs[k]
     for k in kwargs:
         if k not in known:
             raise TypeError(
@@ -169,7 +183,64 @@ def _make(name: str, kwargs: dict, *, formulas: bool = True) -> Distribution:
         _check(name, k, num)
         args.append((k, v))
     _check_together(name, {k: (v.value if isinstance(v, Fixed) else v) for k, v in args})
+    if extra is not None:
+        args.append(extra)
     return Distribution(name, tuple(args))
+
+
+def _occasion_arg(name: str, keys: list, kwargs: dict):
+    """The spread between occasions (``sdlog_occasion=0.1``): one, a number or fix(number),
+    for a family that is normal on some scale; with a spread of the same family."""
+    allowed = OCCASION_SPREADS.get(name)
+    if allowed is None:
+        raise TypeError(
+            f"{name}: a spread between occasions is for normal, lognormal and logitnormal "
+            f"(normal on their scale); {name} takes none."
+        )
+    written = [f"{a}{OCCASION}" for a in allowed]
+    for k in keys:
+        if k not in written:
+            raise TypeError(
+                f"{name}: unknown argument '{k}'.{nearest(k, written)} The spread between "
+                f"occasions: {' or '.join(written)}."
+            )
+    if len(keys) > 1:
+        raise TypeError(f"{name}: give one spread between occasions, not {' and '.join(keys)}.")
+    k = keys[0]
+    v = kwargs[k]
+    if isinstance(v, str | _Formula):
+        raise TypeError(f"{name}: '{k}' is a number or fix(number), not a formula.")
+    num = v.value if isinstance(v, Fixed) else _as_float(v, f"{name}: '{k}'")
+    if not num > 0:
+        raise ValueError(
+            f"{name}: '{k}' must be > 0 (got {_num(num)}); leave it out for a quantity that "
+            "does not vary between occasions."
+        )
+    return (k, v if isinstance(v, Fixed) else num)
+
+
+def occasion_arg(dist: Distribution):
+    """A distribution's spread between occasions as ``(keyword, value)``, or None."""
+    return next(((k, v) for k, v in dist.args if k.endswith(OCCASION)), None)
+
+
+def between_units_only(dist: Distribution) -> Distribution:
+    """The distribution without its spread between occasions."""
+    return Distribution(dist.name, tuple((k, v) for k, v in dist.args if not k.endswith(OCCASION)))
+
+
+def occasion_sd(key: str, value):
+    """The SD between occasions on the family's normal scale, from its keyword and value (a
+    number or a JAX array): ``sdlog``, ``sd`` and ``sdlogit`` as given; a ``cv`` of the
+    lognormal as sqrt(log(1 + cv^2)); a ``var`` as its root."""
+    import jax.numpy as jnp
+
+    base = key.removesuffix(OCCASION)
+    if base == "cv":
+        return jnp.sqrt(jnp.log1p(value**2))
+    if base == "var":
+        return jnp.sqrt(value)
+    return value
 
 
 def _check_together(name: str, a: dict) -> None:
@@ -369,10 +440,11 @@ def power(b, k) -> ErrorModel:
 
 
 # ----------------------------------------------------------------------------- normal scores
-def quantile(name: str, args: dict, z):
+def quantile(name: str, args: dict, z, shift=None):
     """A unit's value from its normal score ``z`` (standard normal between units): the
     distribution's quantile function at Phi(z), in closed form. ``args`` maps each keyword to a
-    value (a JAX array, one per unit or one for all)."""
+    value (a JAX array, one per unit or one for all). ``shift``: an occasion's effect, added on
+    the scale where the family is normal (normal, lognormal, logitnormal only)."""
     import jax.numpy as jnp
     from jax.scipy.special import logit
     from jax.scipy.stats import norm
@@ -381,7 +453,7 @@ def quantile(name: str, args: dict, z):
     if name == "normal":
         mean = a["mean"]
         sd = a["sd"] if "sd" in a else jnp.sqrt(a["var"]) if "var" in a else a["cv"] * jnp.abs(mean)
-        return mean + sd * z
+        return mean + sd * z + (0.0 if shift is None else shift)
     if name == "lognormal":
         if "sdlog" in a:
             sdlog = a["sdlog"]
@@ -393,12 +465,13 @@ def quantile(name: str, args: dict, z):
             log_median = a["meanlog"]
         else:  # the arithmetic mean
             log_median = jnp.log(a["mean"]) - 0.5 * sdlog**2
-        return jnp.exp(log_median + sdlog * z)
+        return jnp.exp(log_median + sdlog * z + (0.0 if shift is None else shift))
     if name == "exponential":
         mean = a["mean"] if "mean" in a else 1.0 / a["rate"]
         return -mean * norm.logcdf(-z)  # -mean log(1 - Phi(z))
     if name == "logitnormal":
-        return 1.0 / (1.0 + jnp.exp(-(logit(a["median"]) + a["sdlogit"] * z)))
+        eta = logit(a["median"]) + a["sdlogit"] * z + (0.0 if shift is None else shift)
+        return 1.0 / (1.0 + jnp.exp(-eta))
     if name == "weibull":
         return a["scale"] * (-norm.logcdf(-z)) ** (1.0 / a["shape"])
     raise ValueError(f"{name} between units is not available.")  # pragma: no cover
@@ -408,6 +481,16 @@ def spreads(name: str, args: dict) -> dict:
     """The other usual ways of stating a distribution's spread, from its arguments (numbers):
     for a lognormal, sdlog, CV and the variance on the log scale (NONMEM's OMEGA)."""
     a = args
+    occ = next((k for k in a if k.endswith(OCCASION)), None)
+    if occ is not None:  # the spread between occasions in the same ways
+        base = occ.removesuffix(OCCASION)
+        rest = {k: v for k, v in a.items() if k != occ}
+        both = spreads(name, rest)
+        within = spreads(name, {**rest, base: a[occ]}) if base in rest else {}
+        if base not in rest:  # written in the other way (sdlog between units, cv here)
+            other = {k: v for k, v in rest.items() if k not in SPREADS}
+            within = spreads(name, {**other, base: a[occ]})
+        return {**both, **{f"{k}{OCCASION}": v for k, v in within.items()}}
     if name == "lognormal":
         sdlog = a["sdlog"] if "sdlog" in a else math.sqrt(math.log1p(a["cv"] ** 2))
         return {"sdlog": sdlog, "cv": math.sqrt(math.expm1(sdlog**2)), "var": sdlog**2}

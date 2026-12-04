@@ -45,7 +45,7 @@ from jax.scipy.stats import norm
 
 from . import entries as E
 from ._jax_setup import use_cache
-from .distributions import Fixed, quantile
+from .distributions import Fixed, occasion_arg, occasion_sd, quantile
 from .errors import ProblemError
 
 __all__ = ["Objective", "objective"]
@@ -113,6 +113,47 @@ def _censored_term(lk, f, sd):
     d = jnp.where(lk["has_lower"], norm.logcdf((lk["lower"] - f) / sd) - u, -jnp.inf)
     ratio = jnp.exp(jnp.minimum(d, math.log1p(-1e-16)))
     return -2.0 * (u + jnp.log1p(-ratio))
+
+
+NEVER = 1e300  # the start of an occasion a unit does not have (TenQSP takes finite numbers)
+
+
+def _occasion_model(model, names, n_occ, values):
+    """The model with each parameter of ``names`` read per occasion: the parameter becomes
+    the formula ``p = p__occ1 if t < occasion__start2 else (p__occ2 if ...)``, with new
+    parameters ``p__occ1`` ... (one per occasion, set by the fit; ``values``: those to build
+    with) and ``occasion__start2`` ... (each unit's occasion starts, from its data). TenQSP
+    solves a condition on time and parameters for its switch time, a segment boundary like a
+    dose, so the value changes exactly at the start and the state carries over. Returns the
+    model and the names of the starts."""
+    import dataclasses
+
+    from tenqsp.ir import DefinitionSpec, ParamSpec
+
+    ir = model.to_ir()
+    switches = [f"occasion__start{j + 1}" for j in range(1, n_occ)]
+    taken = {p.name for p in ir.params} | {d.name for d in ir.definitions}
+    for n in [*switches, *(f"{p}__occ{j + 1}" for p in names for j in range(n_occ))]:
+        if n in taken:  # pragma: no cover - a name a model would hardly use
+            raise ValueError(f"the model already has a name {n}, which occasions need.")
+    params = []
+    for p in ir.params:
+        if p.name in names:
+            params += [
+                ParamSpec(f"{p.name}__occ{j + 1}", values[p.name], units=p.units)
+                for j in range(n_occ)
+            ]
+        else:
+            params.append(p)
+    params += [ParamSpec(s, NEVER) for s in switches]
+    defs = []
+    for p in names:
+        expr = f"{p}__occ{n_occ}"
+        for j in range(n_occ - 1, 0, -1):
+            expr = f"({p}__occ{j} if t < {switches[j - 1]} else {expr})"
+        defs.append(DefinitionSpec(p, expr))
+    ir = dataclasses.replace(ir, params=tuple(params), definitions=(*defs, *ir.definitions))
+    return type(model).from_ir(ir), switches
 
 
 class Objective:
@@ -184,10 +225,39 @@ class Objective:
         # parameters that vary between units: a unit's value is the distribution's quantile
         # at its normal score z (one column of Z per parameter)
         self.varying = tuple((d.name, d.dist) for d in varying)
+        # ... and between occasions: one more score per occasion and such parameter, after
+        # those (occasion 1's for each, then occasion 2's, ...), its effect s_occ * z added on
+        # the scale where the family is normal; a unit with fewer occasions than the most
+        # leaves its last scores unused (inactive: no data reach them)
+        q = len(varying)
+        iov = [(k, d.name, occasion_arg(d.dist)) for k, d in enumerate(varying)
+               if occasion_arg(d.dist) is not None]  # fmt: skip
+        n_occ = max((len(u.occasions) for u in units), default=1) if iov else 0
+        n_occ = max(n_occ, 1) if iov else 0
+        self.iov = tuple(name for _, name, _ in iov)
+        self.n_occasions = n_occ
+        self.n_scores = q + n_occ * len(iov)
+        self.score_names = tuple(
+            [d.name for d in varying]
+            + [f"{name}@{j + 1}" for j in range(n_occ) for _, name, _ in iov]
+        )
+        active = np.ones((len(units), self.n_scores), bool)
+        for i, u in enumerate(units):
+            for j in range(max(len(u.occasions), 1), n_occ):
+                active[i, q + j * len(iov) : q + (j + 1) * len(iov)] = False
+        self.active = active
+        occ_spec = []  # (position among the varying, how its SD between occasions is given)
+        for k, name, (key, v) in iov:
+            if isinstance(v, Fixed):
+                occ_spec.append((k, key, "const", float(v.value)))
+            else:
+                occ_spec.append((k, key, "x", index[f"{name}.{key}"]))
         spec = []
         for d in varying:
             args = []
             for k, v in d.dist.args:
+                if k == (occasion_arg(d.dist) or ("",))[0]:
+                    continue
                 if isinstance(v, Fixed):
                     args.append((k, "const", float(v.value)))
                 elif isinstance(v, str):
@@ -197,9 +267,14 @@ class Objective:
                     args.append((k, "x", index[f"{d.name}.{k}"]))
             spec.append((d.name, d.dist.name, args))
 
-        def values(x, Z=None, covariates=None):
+        occ_of = {k: (key, kind, v) for k, key, kind, v in occ_spec}
+        iov_pos = {k: j for j, (k, _, _, _) in enumerate(occ_spec)}
+
+        def values(x, Z=None, covariates=None, occasion=None):
             """Every quantity per unit: model parameters, one-value and varying quantities,
-            covariates (the data's, or ``covariates``: {name: (units,)}), formulas."""
+            covariates (the data's, or ``covariates``: {name: (units,)}), formulas.
+            ``occasion`` (counted from 0): with that occasion's effects (None: without
+            them, the unit's own values)."""
             env = {}
             for n, v in base.items():
                 env[n] = jnp.full(n_units, float(v))
@@ -217,22 +292,65 @@ class Objective:
                         fn, names = v
                         a[key] = fn(*(env[n] for n in names))
                 z = jnp.zeros(n_units) if Z is None else Z[:, k]
-                env[name] = jnp.broadcast_to(quantile(dist, a, z), (n_units,))
+                shift = None
+                if occasion is not None and k in occ_of and Z is not None:
+                    key, kind, v = occ_of[k]
+                    sd = occasion_sd(key, v if kind == "const" else x[v])
+                    shift = sd * Z[:, q + occasion * len(occ_spec) + iov_pos[k]]
+                env[name] = jnp.broadcast_to(quantile(dist, a, z, shift), (n_units,))
             for target, fn, names in formulas:
                 env[target] = jnp.broadcast_to(fn(*(env[k] for k in names)), (n_units,))
             return env
 
+        # model parameters that differ between occasions: those varying between occasions and
+        # those a formula of the fit sets from them; the model then reads each through
+        # ``p = p__occ1 if t < occasion__start2 else p__occ2 ...`` (see _occasion_model)
+        dependent = set(self.iov)
+        for target, _, names in formulas:
+            if dependent & set(names):
+                dependent.add(target)
+        per_occ = [n for n in wrt if n in dependent] if n_occ > 1 else []
+        sim_wrt = []
+        for n in wrt:
+            sim_wrt += [f"{n}__occ{j + 1}" for j in range(n_occ)] if n in per_occ else [n]
+        column = {n: (0, n) for n in wrt}
+        for n in per_occ:
+            column.update({f"{n}__occ{j + 1}": (j, n) for j in range(n_occ)})
+
         def model_params(x, Z=None, covariates=None):
-            env = values(x, Z, covariates)
-            return jnp.stack([env[n] for n in wrt], axis=1)
+            if not iov:
+                env = values(x, Z, covariates)
+                return jnp.stack([env[n] for n in wrt], axis=1)
+            envs = [values(x, Z, covariates, j) for j in range(n_occ if per_occ else 1)]
+            return jnp.stack([envs[column[n][0]][column[n][1]] for n in sim_wrt], axis=1)
 
         self._unit_values = values
+        self._wrt_named = tuple(wrt)  # the model's own names (sim_wrt: the run's)
 
         self._model_params = model_params
 
         # a parameter the model declares without a value (``param k``; the fit gives its
         # start) takes its value at the starts, so the simulation can be built
-        unvalued = [n for n in wrt if m.params[n].value is None]
+        unvalued = [n for n in wrt if m.params[n].value is None and n not in per_occ]
+        model = problem.model
+        if per_occ:
+            env0 = values(jnp.asarray(self.x0, dtype=jnp.float64))
+            model, switches = _occasion_model(
+                model, per_occ, n_occ, {n: float(env0[n][0]) for n in per_occ}
+            )
+            scenarios = [
+                sc.replace(params=E.merged(sc.params, {
+                    s: float(u.starts[j]) if j < len(u.starts) else NEVER
+                    for j, s in enumerate(switches)
+                }, m.tables))
+                for sc, u in zip(scenarios, units, strict=True)
+            ]  # fmt: skip
+            self._occasion_params = {s: NEVER for s in switches}  # a new unit: one occasion
+        else:
+            self._occasion_params = {}
+        self._model = model
+        wrt = sim_wrt
+        self._wrt = tuple(wrt)
         if unvalued:
             env0 = values(jnp.asarray(self.x0, dtype=jnp.float64))
             scenarios = [
@@ -247,7 +365,7 @@ class Objective:
         sim_opts = {"rtol": float(opts.get("rtol", 1e-6))}
         if opts.get("atol") is not None:
             sim_opts["atol"] = float(opts["atol"])
-        sim = problem.model.simulator(outputs=list(outputs), **sim_opts)
+        sim = model.simulator(outputs=list(outputs), **sim_opts)
         self._sim, self._scenarios, self._units = sim, scenarios, units
         # the tolerances of every compiled call, as an input (so the doctor reruns a compiled
         # function at tighter ones without a new compile): the problem's, and ``_tol`` those
@@ -608,6 +726,37 @@ class Objective:
             self._model_params(jnp.asarray(x, dtype=jnp.float64)), **self._tol0
         )  # the fit's tolerances and step limit
         return dict(zip(self.units, st, strict=True))
+
+    def shrinkage(self, Z) -> dict[str, float]:
+        """1 - SD of the units' scores (n - 1), per varying quantity; for one that varies
+        between occasions also ``"CL between occasions"``: 1 - SD of the occasions' scores
+        (those the units have, pooled; NONMEM's shrinkage of an IOV ETA with SAME)."""
+        Z = np.asarray(Z, float)
+        out = {}
+        for k, (name, _) in enumerate(self.varying):
+            out[name] = float(1.0 - np.std(Z[:, k], ddof=1)) if len(Z) > 1 else float("nan")
+        q, m = len(self.varying), len(self.iov)
+        for j, name in enumerate(self.iov):
+            cols = [q + o * m + j for o in range(self.n_occasions)]
+            z = Z[:, cols][self.active[:, cols]]
+            out[f"{name} between occasions"] = (
+                float(1.0 - np.std(z, ddof=1)) if len(z) > 1 else float("nan")
+            )
+        return out
+
+    def occasion_values(self, x, Z) -> dict:
+        """With occasions: each unit's value of each quantity that varies between occasions,
+        per occasion, ``{"CL@1": (units,), ...}`` (NaN where a unit has fewer occasions)."""
+        out = {}
+        x = jnp.asarray(x, dtype=jnp.float64)
+        Z = jnp.asarray(Z, dtype=jnp.float64)
+        q, m = len(self.varying), len(self.iov)
+        for o in range(self.n_occasions):
+            env = self._unit_values(x, Z, None, o)
+            for j, name in enumerate(self.iov):
+                on = self.active[:, q + o * m + j]
+                out[f"{name}@{o + 1}"] = np.where(on, np.asarray(env[name]), np.nan)
+        return out
 
     def unpack(self, x) -> dict[str, float]:
         """``x`` by name."""

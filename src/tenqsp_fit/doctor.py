@@ -17,6 +17,9 @@ found with its numbers, and what to do.
   an RSE above 50 % (others); partners with a correlation above 0.9 named.
 - **several optima**: starts ending more than 0.1 apart in -2LL.
 - **at a bound, a spread near 0**; **shrinkage** above 30 %.
+- **few occasions**: a spread between occasions with fewer than ``FEW_OCCASIONS`` (10) units
+  observed on two occasions or more: the data hardly tell it from the spread between units
+  and the residual error.
 - **tolerance check**: -2LL again at rtol / 100 (and atol / 100 when set): a problem
   if it changes by more than 0.1, or if the change of its gradient would move the estimates
   by more than 0.1 SE (one Newton step). NUTS: minus the log posterior at 20 draws.
@@ -63,6 +66,7 @@ OPTIMA_GAP = 0.1  # -2LL apart: different optima
 LOW_ESS = 50  # importance sampling: a unit with fewer effective draws is uncertain
 SPREAD_ZERO = 0.01  # a spread (sd, sdlog, cv, sdlogit) below this; a var below its square
 SHRINKAGE = 0.30
+FEW_OCCASIONS = 10  # units with two occasions or more, below which a spread between them is weak
 FAILED_SHARE = 0.01  # failed runs above this share of the fit's runs: a warning
 TIGHTEN = 100.0  # the tolerance and gradient checks run at rtol / TIGHTEN
 TOL_M2LL = 0.1  # tolerance check: largest change of -2LL
@@ -154,6 +158,7 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
         out += _exact(result)
         out += _bounds(result)
         out += _spreads(result)
+        out += _occasions(result)
         out += _shrinkage(result)
         out += _failed(result)
         out += profile_findings(getattr(result, "_profiles", {}) or {})
@@ -514,6 +519,16 @@ def _spreads(result) -> list[Finding]:
     for vname, _ in getattr(getattr(result, "objective", None), "varying", ()) or ():
         for key in SPREADS:
             name = f"{vname}.{key}"
+            if f"{name}_occasion" in result.estimates:
+                v = result.estimates[f"{name}_occasion"]
+                if v < (SPREAD_ZERO**2 if key == "var" else SPREAD_ZERO):
+                    out.append(Finding(
+                        "spread near 0", "warning",
+                        f"{name}_occasion is {v:.3g}: {vname} hardly varies between "
+                        "occasions; its interval is unreliable this close to 0 (a boundary).",
+                        f"consider leaving out {key}_occasion ({vname} the same on every "
+                        "occasion of a unit).",
+                    ))  # fmt: skip
             if name not in result.estimates:
                 continue
             v = result.estimates[name]
@@ -526,6 +541,25 @@ def _spreads(result) -> list[Finding]:
                     f"consider a spread of 0 ({key}=0: {vname} the same in every unit).",
                 ))  # fmt: skip
     return out
+
+
+def _occasions(result) -> list[Finding]:
+    obj = getattr(result, "objective", None)
+    cond = getattr(obj, "_cond", obj)
+    iov = getattr(cond, "iov", ())
+    if not iov:
+        return []
+    several = sum(len(u.occasions) > 1 for u in cond._units)
+    if several >= FEW_OCCASIONS:
+        return []
+    return [Finding(
+        "few occasions", "warning",
+        f"{', '.join(iov)} {'varies' if len(iov) == 1 else 'vary'} between occasions, but "
+        f"only {several} of {len(cond._units)} units have two occasions or more: the data "
+        "hardly tell the spread between occasions from the spread between units and the "
+        "residual error.",
+        "check the occasion column, or leave out the spread between occasions.",
+    )]  # fmt: skip
 
 
 def _may_be_negative(s: tuple) -> bool:

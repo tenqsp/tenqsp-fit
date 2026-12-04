@@ -77,13 +77,16 @@ class Unit:
     its ``id``, a TenQSP ``scenario`` (its doses as a regimen and the times of its
     measurements; no parameter values: those come from the fit), its ``observations`` by
     link, and its ``covariates`` (the data columns the fit's formulas use, one value per
-    unit). Two units are equal when they hold the same data, whatever the rows they came
-    from."""
+    unit). With an occasion column, ``occasions``: the occasions' labels in time order and
+    the time each one after the first starts (``starts``, one fewer). Two units are equal
+    when they hold the same data, whatever the rows they came from."""
 
     id: object
     scenario: tq.Scenario
     observations: dict
     covariates: dict
+    occasions: tuple = ()
+    starts: tuple = ()
 
     def __eq__(self, other) -> bool:
         if not isinstance(other, Unit):
@@ -93,6 +96,8 @@ class Unit:
             and self.scenario == other.scenario
             and self.covariates == other.covariates
             and self.observations == other.observations
+            and self.occasions == other.occasions
+            and self.starts == other.starts
         )
 
     __hash__ = None
@@ -100,8 +105,10 @@ class Unit:
     def __repr__(self) -> str:
         n = len(events(self.scenario))
         obs = ", ".join(f"{k} {len(v.times)}" for k, v in self.observations.items())
+        occ = f"; {len(self.occasions)} occasions" if len(self.occasions) > 1 else ""
         return (
-            f"<unit {self.id}: {n} dose{'s' * (n != 1)}, {len(self.scenario.times)} times; {obs}>"
+            f"<unit {self.id}: {n} dose{'s' * (n != 1)}, {len(self.scenario.times)} times; "
+            f"{obs}{occ}>"
         )
 
 
@@ -369,6 +376,64 @@ def constant_problems(df, unit, column, what, add, origin) -> None:
         )
 
 
+def occasion_problems(df, unit, column, add, origin) -> None:
+    """The occasion column: a value on every record, and within a unit each occasion one
+    stretch of time (records in time order; an occasion does not come back after another)."""
+    if column not in df.columns:
+        return
+    used = D.observation_rows(df) | D.dose_rows(df)
+    missing = np.flatnonzero(df[column].isna().to_numpy() & used)
+    if len(missing):
+        add(
+            origin,
+            f"{column} (the occasion) is missing on {rows_text(missing)}; give every record its "
+            "occasion.",
+        )
+        return
+    keys = df[unit] if unit in df.columns else pd.Series(1, index=df.index)
+    back = []
+    for k, idx in df.groupby(keys, sort=False).indices.items():
+        idx = idx[used[idx]]
+        seen, last = set(), object()
+        for i in idx:
+            v = df[column].iloc[i]
+            if v != last:
+                if v in seen:
+                    back.append((plain_id(k), plain_id(v), i))
+                    break
+                seen.add(v)
+                last = v
+    if back:
+        u, v, i = back[0]
+        more = f" (and in {len(back) - 1} more units)" if len(back) > 1 else ""
+        add(
+            origin,
+            f"{column} (the occasion) comes back to {v} on row {i + 1} of unit {u}{more}, after "
+            "another occasion. Each occasion is one stretch of time in a unit: number a later "
+            "period as a new occasion.",
+        )
+
+
+def _occasions(df, column, in_unit, time, observed):
+    """A unit's occasions in time order and the time each one after the first starts: the
+    time of its first record. When a measurement of the occasion before is recorded at that
+    same time (a trough sampled before the dose that opens the next occasion), it keeps the
+    earlier occasion's values, as NONMEM reads the records: the switch is then set just after
+    that time."""
+    idx = np.flatnonzero(in_unit & (D.observation_rows(df) | D.dose_rows(df)))
+    labels, starts = [], []
+    occ = df[column].to_numpy()
+    for i in idx:
+        v = _plain_value(occ[i])
+        if not labels or v != labels[-1]:
+            if labels:
+                t = float(time[i])
+                before = [j for j in idx if j < i and observed[j] and time[j] == t]
+                starts.append(t + 1e-9 * max(1.0, abs(t)) if before else t)
+            labels.append(v)
+    return tuple(labels), tuple(starts)
+
+
 # ----------------------------------------------------------------------------- building
 @dataclass
 class Plan:
@@ -381,6 +446,7 @@ class Plan:
     censors: dict  # lhs key -> (limit: a number or a column, condition or None, lower limit)
     covariates: list  # data columns read once per unit
     reads: dict  # observable -> compartments it reads directly
+    occasion: str | None = None  # the occasion column
 
 
 def build(df: pd.DataFrame, plan: Plan, add, origin_of) -> list[Unit]:
@@ -397,6 +463,9 @@ def build(df: pd.DataFrame, plan: Plan, add, origin_of) -> list[Unit]:
         cens = censored_rows(df, col, limit, cwhere) if limit is not None else None
         rows = link_rows(df, col, where, cwhere, plan.ignored)
         link_masks.append((lhs, col, rows, limit, cens, lower))
+    observed = np.zeros(len(df), bool)
+    for m in link_masks:
+        observed |= m[2]
     units = []
     for k in order:
         in_unit = (keys == k).to_numpy()
@@ -433,7 +502,12 @@ def build(df: pd.DataFrame, plan: Plan, add, origin_of) -> list[Unit]:
             sc = tq.Scenario(name=str(k), times=times)
         else:
             sc = tq.Scenario(name=str(k), regimen=regimens.get(k, tq.Regimen()), times=times)
-        units.append(Unit(k, sc, observations, cov))
+        occasions, starts = (
+            _occasions(df, plan.occasion, in_unit, time, observed)
+            if plan.occasion in df.columns  # a missing column is reported by the checks
+            else ((), ())
+        )
+        units.append(Unit(k, sc, observations, cov, occasions, starts))
         _dose_time_problems(df, units[-1], in_unit, time, plan, add, origin_of)
     return units
 

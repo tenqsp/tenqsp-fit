@@ -5,6 +5,20 @@ versioning; `0.x` releases may change the API.
 
 ## [Unreleased]
 
+### Added
+- **Variability between occasions (IOV)**: `occasion OCC` names the occasion column, and a
+  spread between occasions is one more argument of a distribution,
+  `estimate CL ~ lognormal(median=0.13, sdlog=0.3, sdlog_occasion=0.1)` (`cv_occasion`;
+  `sd_occasion` or `var_occasion` for a normal; `sdlogit_occasion` for a logitnormal). Each
+  occasion of each unit has its own effect on top of the unit's own, as NONMEM's ETA per
+  occasion with `$OMEGA BLOCK(1) SAME`. The value changes at the occasion's first record
+  within the unit's one run, so the state carries over; a trough recorded with the earlier
+  occasion at that time keeps its values, as in NONMEM. `laplace`, `saem` and `nuts` fit
+  it; `result.individual()` gives each occasion's values (`CL@1`, `CL@2`), and
+  `result.shrinkage` the occasion effects' shrinkage. Checked against NONMEM 7.6 (FOCE-I,
+  `validation/occasions`): −2LL −76.236 against NONMEM's −76.226, the same estimates and
+  standard errors to three digits. A fit with occasions runs on TenQSP's JAX backend.
+
 ## [0.4.0] — 2026-12-03
 Population fits by SAEM, as Monolix, with standard errors by Louis' formula and the exact
 −2LL by importance sampling; Monolix's `combined1` error model and censoring between two

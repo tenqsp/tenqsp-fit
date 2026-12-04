@@ -79,7 +79,7 @@ class Posterior:
         self.sc = scales(self.names, self.x0, cond.bounds, cond.kinds)
         self.p = len(self.names)
         self.n = len(cond.units)
-        self.q = len(cond.varying)
+        self.q = getattr(cond, "n_scores", len(cond.varying))  # with occasions: their scores too
         self.priors, problems = priors(problem, self.names, self.x0, self.sc, defaults=True)
         if problems:  # pragma: no cover (problem.check() reports them first)
             raise ValueError("; ".join(problems))

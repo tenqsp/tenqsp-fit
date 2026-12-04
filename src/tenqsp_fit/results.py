@@ -120,9 +120,11 @@ def patab(result) -> pd.DataFrame:
     varying = [name for name, _ in getattr(cond, "varying", ())]
     if Z is not None:
         table.update({f"z({name})": np.asarray(Z)[:, k] for k, name in enumerate(varying)})
-    for n in [*varying, *cond._wrt]:
+    for n in [*varying, *getattr(cond, "_wrt_named", cond._wrt)]:
         if n not in table:
             table[n] = np.asarray(env[n])
+    if Z is not None and getattr(cond, "iov", ()):
+        table.update(cond.occasion_values(x, Z))
     for c in result.problem._covariates():
         table[c] = [u.covariates[c] for u in cond._units]
     return pd.DataFrame(table).rename(columns={"unit": _unit_column(result)})

@@ -20,7 +20,8 @@ something else.
 
 | Not yet | Instead, for now |
 |---|---|
-| variability between occasions (IOV) | — |
+| a spread between occasions for a quantity that does not vary between units, or for one entry of a parameter per category | a small spread between units; a formula of the fit for the entry |
+| occasions on TenQSP's native backend | occasions run on the JAX backend |
 | covariates that change with time within a unit | a covariate is read once per unit |
 | Box-Cox and other distributions with a shape parameter (`boxcox`), and fitting a shape parameter by profile | `lognormal`, `logitnormal`, `normal`, `exponential`, `weibull` |
 | `gamma` and `beta` as distributions between units | `lognormal` (gamma(mean, cv=1) is the `exponential`); `logitnormal` for values in (0, 1). Both can be priors already |

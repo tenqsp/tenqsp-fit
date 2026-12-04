@@ -32,8 +32,8 @@ _FIT_LINE = re.compile(rf"fit(\s+({_NAME}))?")
 _AT_START = re.compile(rf"at\s+{_NAME}\s*=")
 _OPENERS, _CLOSERS = "([{", ")]}"
 KEYWORDS = (
-    "fit data unit doses observe ignore estimate fix correlate error likelihood censor prior "
-    "method options"
+    "fit data unit occasion doses observe ignore estimate fix correlate error likelihood censor "
+    "prior method options"
 ).split()
 
 
@@ -348,6 +348,10 @@ class _Reader:
     def st_unit(self, rest: str, st: _Statement) -> None:
         self.p.unit(rest)
         self.p._unit_origin = st.origin
+
+    def st_occasion(self, rest: str, st: _Statement) -> None:
+        self.p.occasion(rest)
+        self.p._occasion_origin = st.origin
 
     def st_doses(self, rest: str, st: _Statement) -> None:
         if m := re.fullmatch(rf"into\s+({_PLACE})", rest):

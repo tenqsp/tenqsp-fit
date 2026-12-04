@@ -138,8 +138,10 @@ class Laplace:
         self.n_censored = cond.n_censored
         self.floor = cond.floor
         self.varying = cond.varying
-        self.n, self.q = len(cond.units), len(cond.varying)
-        self.wrt = cond._wrt
+        # the scores: one per varying quantity, and one per occasion and quantity that varies
+        # between occasions (independent, standard normal: R is the identity there)
+        self.n, self.q = len(cond.units), cond.n_scores
+        self.wrt = cond._wrt_named
         self.n_wrt = len(cond._wrt) if cond._wrt else 1
         position = {name: k for k, (name, _) in enumerate(cond.varying)}
         index = {n: i for i, n in enumerate(self.names)}
@@ -450,6 +452,7 @@ class Laplace:
         for n in [name for name, _ in self.varying] + [w for w in self.wrt]:
             if n not in table:
                 table[n] = np.asarray(env[n])
+        table.update(self._cond.occasion_values(x, Z))
         return pd.DataFrame(table)
 
     def status(self, x) -> dict:
@@ -636,8 +639,7 @@ def fit_laplace(problem, obj: Laplace, *, progress=None, with_se=True):
             held=[names.index(n) for n in near_bounds(names, X[best], bounds_written)],
             names=names,
         )
-    shrink = {name: float(1.0 - np.std(Z[:, k], ddof=1)) if obj.n > 1 else float("nan")
-              for k, (name, _) in enumerate(obj.varying)}  # fmt: skip
+    shrink = obj._cond.shrinkage(Z)
     return finish(problem, obj, "laplace", "L-BFGS-B, FOCE-I", names, x0, sc, U_start, run_, final,
                   redrawn, bounds_written, t_start, rank=rank, modes=Z, shrinkage=shrink,
                   objective=obj, notes=[m for m in messages if m],

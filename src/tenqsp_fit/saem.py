@@ -54,7 +54,7 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.special import gammaln, logsumexp
 
-from .distributions import SPREADS
+from .distributions import OCCASION, SPREADS, occasion_sd
 from .laplace import INNER_MAXITER
 from .live import default_progress
 from .optimize import (
@@ -145,6 +145,9 @@ class Runs:
         cond = obj._cond
         self.obj, self.cond = obj, cond
         self.n, self.q, self.p = obj.n, obj.q, len(obj.names)
+        # the scores a unit has (an occasion it does not have: no data reach its scores,
+        # which are left out of the distribution between units and the importance draws)
+        self.active = np.asarray(cond.active, bool)
 
         def terms(x, Z):  # each unit's -2 log-likelihood and the predictions
             preds = obj._preds(cond._model_params(x, Z))
@@ -174,12 +177,27 @@ class Engine(Runs):
         kinds = [GAUSSIAN[d.name] for _, d in obj.varying]
         vnames = [v for v, _ in obj.varying]
         index = {nm: i for i, nm in enumerate(obj.names)}
+        # an occasion's latent value is its effect on the transformed scale, mean 0, SD the
+        # spread between occasions (Monolix's phi_ik = phi_i + kappa_ik)
+        occ = []
+        for vname, dist in obj.varying:
+            for k, v in dist.args:
+                if k.endswith(OCCASION):
+                    occ.append((k, float(v.value) if hasattr(v, "value") else index[f"{vname}.{k}"],
+                                hasattr(v, "value")))  # fmt: skip
+        n_occ = cond.n_occasions
+        mask = jnp.asarray(self.active, dtype=jnp.float64)  # (n, q)
 
         def loc_scale(x):  # each unit's typical value and spread on the transformed scale
             e0 = cond._unit_values(x, jnp.zeros((n, q)))
             e1 = cond._unit_values(x, jnp.ones((n, q)))
             m = jnp.stack([_h(k, e0[v]) for k, v in zip(kinds, vnames, strict=True)], axis=1)
             s = jnp.stack([_h(k, e1[v]) for k, v in zip(kinds, vnames, strict=True)], axis=1)
+            if occ:
+                sd = jnp.stack([occasion_sd(k, v if const else x[v]) for k, v, const in occ])
+                s_occ = jnp.broadcast_to(jnp.tile(sd, n_occ), (n, n_occ * len(occ)))
+                m = jnp.concatenate([m, jnp.zeros_like(s_occ)], axis=1)
+                s = jnp.concatenate([s, s_occ], axis=1)  # m is 0 there
             return m, s - m
 
         self.loc_scale = loc_scale
@@ -200,7 +218,7 @@ class Engine(Runs):
                 if isinstance(v, float):
                     i = index[f"{vname}.{k}"]
                     spec_x.add(i)
-                    if k in SPREADS:
+                    if k in SPREADS or k.endswith(OCCASION):
                         spreads.append(i)
                 elif isinstance(v, str):
                     import tenqsp as tq
@@ -242,12 +260,12 @@ class Engine(Runs):
 
         def prior_terms(x, Phi):  # (chains, n): -2 log-density of phi between units
             m, s = loc_scale(x)
-            Z = (Phi - m) / s
+            Z = (Phi - m) / s * mask  # an occasion a unit does not have: left out
             R = obj._R(x)
             Rinv = jnp.linalg.inv(R)
             logdet = 2.0 * jnp.sum(jnp.log(jnp.diag(jnp.linalg.cholesky(R))))
             quad = jnp.einsum("cni,ij,cnj->cn", Z, Rinv, Z)
-            return quad + 2.0 * jnp.sum(jnp.log(jnp.abs(s)), axis=1) + logdet
+            return quad + 2.0 * jnp.sum(mask * jnp.log(jnp.abs(s)), axis=1) + logdet
 
         self.prior_terms = prior_terms
 
@@ -258,12 +276,13 @@ class Engine(Runs):
             Rinv = jnp.linalg.inv(R)
             logdet = 2.0 * jnp.sum(jnp.log(jnp.diag(jnp.linalg.cholesky(R))))
             A = Rinv[None] / (s[:, :, None] * s[:, None, :])  # (n, q, q)
+            A = A * mask[:, :, None] * mask[:, None, :]
             quad = (
                 jnp.einsum("nij,nji->", A, S2)
                 - 2.0 * jnp.einsum("ni,nij,nj->", m, A, S1)
                 + jnp.einsum("ni,nij,nj->", m, A, m)
             )
-            return quad + 2.0 * jnp.sum(jnp.log(jnp.abs(s))) + n * logdet
+            return quad + 2.0 * jnp.sum(mask * jnp.log(jnp.abs(s))) + n * logdet
 
         def q_error(u, preds):  # the chains' mean -2LL at their predictions
             x = to_x(u, sc)
@@ -471,13 +490,19 @@ def importance_m2ll(eng: Runs, x, components, samples=1000, seed=7, draws=False)
 def _importance_round(eng: Runs, x, components, samples, rng):
     """One round of importance sampling: the draws (samples, n, q) and their log-weights."""
     n, q = eng.n, eng.q
+    act = eng.active.astype(float)  # (n, q): the scores each unit has
+    d = act.sum(1)  # (n,): their number
     R = np.asarray(eng.obj._R(x))
     Rinv = np.linalg.inv(R)
     logdetR = np.linalg.slogdet(R)[1]
-    const = gammaln((DF + q) / 2) - gammaln(DF / 2) - q / 2 * np.log(DF * np.pi)
+    const = gammaln((DF + d) / 2) - gammaln(DF / 2) - d / 2 * np.log(DF * np.pi)  # (n,)
     comps = []
     for mean, cov in components:
-        Lc = np.linalg.cholesky(np.asarray(cov) + 1e-10 * np.eye(q))
+        # a score a unit does not have: 0 in every draw, so left out of every density
+        mean = np.asarray(mean, float) * act
+        cov = np.asarray(cov) * act[:, :, None] * act[:, None, :]
+        cov = cov + (1 - act)[:, :, None] * np.eye(q)
+        Lc = np.linalg.cholesky(cov + 1e-10 * np.eye(q))
         comps.append((np.asarray(mean, float), Lc, np.linalg.inv(Lc),
                       np.sum(np.log(np.diagonal(Lc, axis1=1, axis2=2)), axis=1)))  # fmt: skip
     share = np.array([(1 - PRIOR_SHARE) / len(comps)] * len(comps) + [PRIOR_SHARE])
@@ -497,18 +522,19 @@ def _importance_round(eng: Runs, x, components, samples, rng):
         else:
             Zs_all[a : a + m] = np.einsum("ij,snj->sni", C, e)
         a += m
+    Zs_all *= act[None]
     logw = np.empty((samples, n))
     for a in range(0, samples, CHUNK):
         Zs = Zs_all[a : a + CHUNK]
         L, _ = eng.F(x[None], jnp.asarray(Zs)[None])
         L = np.asarray(L)[0]
         log_prior = (-0.5 * np.einsum("sni,ij,snj->sn", Zs, Rinv, Zs) - 0.5 * logdetR
-                     - q / 2 * np.log(2 * np.pi))  # fmt: skip
+                     - d[None] / 2 * np.log(2 * np.pi))  # fmt: skip
         parts = []
         for mean, _, Linv, logdet in comps:
             y = np.einsum("nij,snj->sni", Linv, Zs - mean[None])
-            parts.append(const - logdet[None]
-                         - (DF + q) / 2 * np.log1p(np.sum(y**2, axis=2) / DF))  # fmt: skip
+            parts.append(const[None] - logdet[None]
+                         - (DF + d[None]) / 2 * np.log1p(np.sum(y**2, axis=2) / DF))  # fmt: skip
         parts.append(log_prior)
         log_q = logsumexp(np.stack(parts) + np.log(share)[:, None, None], axis=0)
         logw[a : a + CHUNK] = -L / 2 + log_prior - log_q
@@ -685,8 +711,7 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
         held = [names.index(nm) for nm in near_bounds(names, x_best, bounds_written)]
         cov, se_draws, se_mc = louis_covariance(eng, x_best, *draws[best], held, names)
     timing["standard errors"] = time.perf_counter() - t1
-    shrink = {name: float(1.0 - np.std(Zm[:, k], ddof=1)) if n > 1 else float("nan")
-              for k, (name, _) in enumerate(obj.varying)}  # fmt: skip
+    shrink = obj._cond.shrinkage(Zm)
     notes = []
     if state["explore"] > K1:
         notes.append(f"the exploration was extended to {state['explore']} iterations (the "
