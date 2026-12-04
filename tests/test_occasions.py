@@ -209,6 +209,21 @@ def test_saem_with_occasions_agrees_with_nonmem():
     assert abs(r.m2ll - (-1178.9517642 + 600 * np.log(2 * np.pi))) < 3
 
 
+def test_a_prediction_is_for_one_occasion():
+    # a new regimen has no occasions: the typical curve is the model at the medians, and a new
+    # unit's range carries the spread between occasions as well as between units
+    r = tf.fit(_problem())
+    t = np.linspace(0.5, 24, 12)
+    dose = tq.bolus("depot", 100.0, times=[0])
+    ka, cl, v = (r.estimates[f"{k}.median"] for k in ("ka", "CL", "V"))
+    k = cl / v
+    exact = 100 * ka / (v * (ka - k)) * (np.exp(-k * t) - np.exp(-ka * t))
+    one = r.predict(regimen=dose, times=t, n=1)  # the one draw is the estimates
+    np.testing.assert_allclose(one.table["median"], exact, rtol=1e-4)
+    pr = r.predict(regimen=dose, times=t, between_units=True, n=50)
+    assert np.all(pr.table["new unit 95 %"] > pr.table["new unit 5 %"])
+
+
 def test_the_doctor_warns_of_few_occasions():
     from types import SimpleNamespace
 
