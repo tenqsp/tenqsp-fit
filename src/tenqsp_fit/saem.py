@@ -26,8 +26,13 @@ During the exploration a spread or an error SD falls by at most 5 % per iteratio
 annealing), so the chains explore before they settle.
 
 **Convergence is checked, not assumed.** The exploration is extended (up to 3 times) while
-the trace of a population value still drifts; replicates from dispersed starts run in the same
-batch, and their spread is reported (the doctor warns when it exceeds the standard errors).
+the fit to the data still improves: the chains' -2LL of the data given their units' values
+(the complete data's -2LL without the distribution between units), which still falls while
+the population values still approach the optimum. It is not misled by population values
+that wander along a ridge of the likelihood, nor by a spread that slowly goes to 0 (which
+lowers the complete data's -2LL without end). Replicates from dispersed starts run in the
+same batch, and their spread is reported (the doctor warns when it exceeds the standard
+errors).
 
 **-2LL** by importance sampling (``importance_m2ll``): per unit, a multivariate t proposal
 (5 degrees of freedom) at the mean and covariance of chains run at the estimates, ``samples``
@@ -92,7 +97,8 @@ NEWTON_STEPS = 4  # per M step (warm-started from the last iterate)
 FD_SAEM = 1e-2  # central differences for the quantities the model reads (estimation scale)
 MAX_STEP = 0.5  # their largest step per iteration (estimation scale)
 EXTEND = 100  # the exploration grows in steps of 100 iterations (to 3 times) ...
-DRIFT_WINDOW = 100  # ... while the last 100 iterations drift (see _stationary)
+DRIFT_WINDOW = 100  # ... while the fit to the data still improves over the last 100
+# iterations (see _stationary)
 CONDITIONAL_SWEEPS, CONDITIONAL_BURN = 60, 10  # chains at the estimates for the -2LL
 DF = 5.0  # the importance proposal's degrees of freedom
 CHUNK = 50  # importance draws per run
@@ -436,12 +442,15 @@ def _newton(fun, idx):
     return step
 
 
-def _stationary(trace_u: np.ndarray) -> bool:
-    """Whether the last DRIFT_WINDOW iterations of every population value (estimation scale;
-    trace (iterations, replicates, p)) no longer drift: the means of the two halves differ by
-    less than the window's SD (or by less than 1e-3). A linear trend across the window gives
-    1.7 SD; the iterations' own noise, autocorrelated as it is, far less."""
-    w = trace_u[-DRIFT_WINDOW:]
+def _stationary(trace: np.ndarray) -> bool:
+    """Whether the last DRIFT_WINDOW iterations of a trace (iterations, ...): in the fit, the
+    chains' -2LL of the data given their units' values, per replicate) no longer drift: the
+    means of the two halves differ by less than the window's SD (or by less than 1e-3). A
+    linear trend across the window gives 1.7 SD; the iterations' own noise far less. The
+    -2LL of the data, not the population values: with many of them, one of them wobbles past
+    the line by chance in nearly every window, and on a ridge they wander without changing
+    the fit."""
+    w = trace[-DRIFT_WINDOW:]
     a, b = w[: len(w) // 2].mean(0), w[len(w) // 2 :].mean(0)
     sd = w.std(0)
     return bool(np.all((np.abs(a - b) <= sd) | (np.abs(a - b) < 1e-3)))
@@ -587,7 +596,7 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
         Phi = eng.phi_of(Xj, Z)
         S1 = S2 = None
         M = Lh = None
-        trace_u = []
+        trace_fit = []  # per iteration, each replicate's chains' -2LL of the data
         k, total, explore = 0, K1 + K2, K1
         while k < total:
             if stop.is_set():
@@ -633,7 +642,7 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
             else:
                 L = eng.local(Xj, preds)
             full = np.asarray(eng.complete(Xj, Phi, L))
-            trace_u.append(U.copy())
+            trace_fit.append(np.asarray(jnp.mean(jnp.sum(L, axis=-1), axis=-1)))
             xs = np.asarray(Xj)
             with lock:
                 steps[:] = k
@@ -641,8 +650,8 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
                 X[:] = xs
             for r in range(Rn):
                 trace.append((r + 1, k, float(full[r]), *xs[r]))
-            if k == explore and len(trace_u) >= DRIFT_WINDOW:
-                if not _stationary(np.array(trace_u)) and explore < 3 * K1:
+            if k == explore and len(trace_fit) >= DRIFT_WINDOW:
+                if not _stationary(np.array(trace_fit)) and explore < 3 * K1:
                     explore += EXTEND
                     total += EXTEND
         state.update(U=U, X=np.asarray(Xj), Phi=Phi, Z=eng.z_of(Xj, Phi), L=L, preds=preds,
@@ -718,7 +727,7 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
     notes = []
     if state["explore"] > K1:
         notes.append(f"the exploration was extended to {state['explore']} iterations (the "
-                     "traces still drifted).")  # fmt: skip
+                     "fit to the data still improved).")  # fmt: skip
     result = finish(problem, obj, "saem", "SAEM; -2LL by importance sampling", names, x0, sc,
                     U_start, run_, final, redrawn, bounds_written, t_start, modes=Zm,
                     shrinkage=shrink, objective=obj, notes=notes,

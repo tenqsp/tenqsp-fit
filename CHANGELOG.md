@@ -3,6 +3,24 @@
 All notable changes to this project are documented here. The project follows semantic
 versioning; `0.x` releases may change the API.
 
+## [Unreleased]
+
+### Changed
+- **SAEM's exploration is extended only while the fit to the data still improves**: the
+  check is now on the chains' −2LL of the data given their units' values, not on every
+  population value. With many population values, one of them crossed the line by chance in
+  nearly every window, and on a ridge (a parent and its metabolite: ka, V and k) they wander
+  without changing the fit, so the exploration ran to 450 iterations on most problems. The
+  parent–metabolite tutorial now stops at 150 (217 s instead of 275 s, the same −2LL); a
+  replicate still improving is still extended (warfarin, occasions: 250).
+- **The doctor tells a replicate that did not reach the best fit from replicates that
+  disagree.** A SAEM replicate whose −2LL ends more than 3.84 above the best has not reached
+  it (on warfarin with sex on the volume and `combined1`, 4 replicates of 27, stuck where the
+  error is nearly all proportional; FOCE-I from there goes straight to the best fit). It is
+  named and left out of the comparison by standard errors, instead of a warning that the
+  replicates disagree with the advice to run longer, which did not help. A warning remains
+  when only one replicate reached the best.
+
 ## [0.5.0] — 2026-12-04
 Variability between occasions (IOV) and sandwich standard errors, both checked against
 NONMEM 7.6. Needs TenQSP 0.9.4, on whose native backend fits with occasions run.
