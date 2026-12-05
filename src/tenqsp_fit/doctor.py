@@ -464,8 +464,9 @@ def _replicates(result) -> list[Finding]:
         }
         behind = [i for i in range(len(v)) if not at[i]]
         if behind:
-            reps = ", ".join(f"{int(tab['start'].iloc[i])} (+{v[i] - v[best]:.2f})"
-                             for i in behind)  # fmt: skip
+            col = next((c for c in ("replicate", "start") if c in tab), None)  # SAEM: replicate
+            label = [int(x) for x in tab[col]] if col else list(range(1, len(v) + 1))
+            reps = ", ".join(f"{label[i]} (+{v[i] - v[best]:.2f})" for i in behind)
             far = np.nanmax(apart[behind], axis=0)
             most = [(names[k], float(far[k])) for k in np.argsort(-np.nan_to_num(far))[:3]
                     if np.isfinite(far[k]) and far[k] > 1]  # fmt: skip
