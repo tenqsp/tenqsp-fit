@@ -5,6 +5,25 @@ versioning; `0.x` releases may change the API.
 
 ## [Unreleased]
 
+### Added
+- **Covariates that change within a unit.** A covariate whose value changes within a unit
+  (a weight at each visit, a creatinine clearance) is now read at every time, and the
+  parameters computed from it change with time: each stretch of time has its own value, from
+  the fit's formula at the covariate values that hold over it, and the states carry over.
+  Every row of the unit gives a value at its time (dose rows and `EVID 2` rows included, as
+  NONMEM reads covariates). A new statement, `interpolate` (`p.interpolate(...)` in Python),
+  says how the value runs between rows: `next` (the default, as NONMEM: a row's value holds
+  up to it), `previous` (as Monolix: from the row on) or `linear` (straight lines; the
+  parameter is drawn as a straight line between its values at the rows, exact when the
+  formula is a straight line in the covariate). A row's own time gives its own value. The
+  switches are exact segment boundaries of the solver, as for occasions, and work together
+  with occasions. Checked against the closed form of a one-compartment bolus for all three
+  conventions. A covariate constant within every unit is read once per unit as before, so
+  existing fits do not change. Two different values at one time are refused; `method saem`
+  refuses such a covariate in a distribution's arguments; the per-unit tables leave the
+  values that change with time empty, and `result.model()` is refused for a unit whose
+  values change.
+
 ### Changed
 - **SAEM's exploration is extended only while the fit to the data still improves**: the
   check is now on the chains' −2LL of the data given their units' values, not on every

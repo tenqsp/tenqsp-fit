@@ -604,6 +604,17 @@ class Result:
         named = getattr(obj, "_wrt_named", obj._wrt)
         names = [n for n in info.params if n in env and (n in named or n in obj._fixed)]
         ids = [u.id for u in obj._units]
+        timed = [n for n in names if np.any(np.isnan(np.asarray(env[n], float)))]
+        if timed and (unit is None or any(
+            np.isnan(float(np.asarray(env[n])[k]))
+            for n in timed for k, v in enumerate(ids) if v == unit or str(v) == str(unit)
+        )):  # fmt: skip
+            raise ValueError(
+                f"{', '.join(timed[:3])}{' ...' if len(timed) > 3 else ''} "
+                f"change{'s' * (len(timed) == 1)} with time within a unit "
+                f"({', '.join(obj.changing)}, a covariate that changes within a unit), so a "
+                "model with one value per parameter cannot hold the fitted values."
+            )
         if unit is None:
             differ = [n for n in names if not np.all(np.asarray(env[n]) == np.asarray(env[n])[0])]
             if differ:

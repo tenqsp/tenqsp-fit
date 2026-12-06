@@ -88,6 +88,7 @@ near zero  kept above 0 by a smooth floor at 1e-6 (the solver's atol): f in conc
 | `$PK`, `$DES`, `$ERROR`'s prediction | the TenQSP model above the `fit` line: parameters, equations, observables |
 | `$PRED` (no `$DES`, no doses handled) | a TenQSP model with no equations, its observables written as formulas of `t` ([models given by formulas](estimates.md#models-given-by-formulas)); a dose is a parameter set from a column, `D = DOSE` |
 | a covariate relation in `$PK` | a formula in the distribution, `lognormal(median=CL_pop*(WT/70)^0.75, ...)`, or a formula line ([estimates and distributions](estimates.md)) |
+| a covariate that changes within a unit (on every record) | read at each record, its value holding up to the record as in NONMEM (`interpolate next`, the default) ([covariates that change within a unit](data.md#covariates-that-change-within-a-unit)) |
 | `THETA` | `estimate ke = 0.08`; a typical value of a varying parameter is its distribution's `median` (lognormal) or `mean` (normal) |
 | bounds `(lo, init, hi)` | `estimate ka = 1.5 in (0.1, 10)` |
 | `ETA` with `EXP(ETA)` | `estimate CL ~ lognormal(median=..., sdlog=...)`: \(\eta = \text{sdlog} \cdot z\) |
@@ -167,6 +168,5 @@ NONMEM's `TOL=6` is the same. The doctor checks whether a tighter one changes th
 | `EVID` 3 or 4 (a reset) | split the unit at the reset into two units (a new ID for each period) |
 | `SS` (steady-state dose) | give the dosing history (`ADDL`, `II`) before the first measurement |
 | `RATE` −1 or −2 (rate or duration set by the model) | give `RATE` or `DUR` in the data |
-| a covariate that changes within a unit | not yet: a covariate is read once per unit |
 
 tenqsp-fit says so when it reads such rows, naming the rows. See [not yet](../not-yet.md).

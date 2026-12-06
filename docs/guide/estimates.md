@@ -100,7 +100,8 @@ interval is wider above the estimate than below.
 
 A model parameter can be set by a formula for this fit only, leaving the model unchanged, as
 in NONMEM's $PK. The formula uses estimated or fixed quantities, model parameters and data
-columns (covariates, read once per unit; see [the data](data.md#covariates)):
+columns (covariates: read once per unit, or at every time when they change within a unit;
+see [the data](data.md#covariates)):
 
 ```text
 CL = CL_pop*(WT/70)^beta

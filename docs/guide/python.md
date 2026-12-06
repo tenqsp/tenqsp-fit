@@ -11,6 +11,8 @@ can be kept.
 | `fit theoph_pop` (after the model) | `p = tf.Problem(model, name="theoph_pop")` |
 | `data "theoph.csv" with ID=Subject, TIME=Time` | `p.data("theoph.csv", ID="Subject", TIME="Time")`, or `p.data(df)` for a pandas DataFrame |
 | `unit ID` | `p.unit("ID")` |
+| `occasion OCC` | `p.occasion("OCC")` |
+| `interpolate previous` | `p.interpolate("previous")` |
 | `doses into depot` | `p.doses(into="depot")` |
 | `doses CMT 1 into depot, 2 into centr` | `p.doses(cmt={1: "depot", 2: "centr"})` |
 | `doses Dose at t=0 into depot` | `p.doses(column="Dose", at=0, into="depot")` |
@@ -182,7 +184,9 @@ As with a written formula, −2LL is −2 times the sum of what the function ret
 
 `p.units()` gives one `tf.Unit` per unit: its `id`, a TenQSP `scenario` (doses and
 measurement times), its `observations` by link (`tf.Observations`: `times`, `values`, the
-data `rows`, and `below` and `censored` for a censored link, `above` with a lower limit) and its `covariates`.
+data `rows`, and `below` and `censored` for a censored link, `above` with a lower limit), its
+`covariates` and, for a covariate that changes within the unit, its times and values in
+`changes`.
 `p.table()` gives the same as one NONMEM-style table, and `p.provenance()` what is recorded
 about the data with every fit. See [the data](data.md#the-data-as-the-fit-reads-them).
 
