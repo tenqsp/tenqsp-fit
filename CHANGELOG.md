@@ -21,6 +21,12 @@ versioning; `0.x` releases may change the API.
   replicates disagree with the advice to run longer, which did not help. A warning remains
   when only one replicate reached the best.
 
+### Fixed
+- **A quantity with bounds can no longer come out a rounding error past its bound.** On
+  the log scale within bounds, `exp(log(50))` of a point a rounding error beyond the bound
+  gave 50.000000000000014; such a value (the end of a profile's scan, with TenQSP 0.9.5) is
+  now clipped to the bound, the derivative unchanged.
+
 ## [0.5.0] — 2026-12-04
 Variability between occasions (IOV) and sandwich standard errors, both checked against
 NONMEM 7.6. Needs TenQSP 0.9.4, on whose native backend fits with occasions run.
