@@ -9,6 +9,8 @@ each measurement measures. This page goes through those lines.
 |---|---|
 | `data "file.csv" with ID=Subject, TIME=Time` | the table, with its own column names mapped to the standard ones |
 | `unit ID` | the column naming the experimental unit (subject, animal, flask, well) |
+| `occasion OCC` | the column of the occasion within a unit, for variability between occasions |
+| `interpolate next` | how a covariate that changes within a unit is read between its records (`next`, the default; `previous`; `linear`) |
 | `doses ...` | where the doses go |
 | `observe conc = DV where CMT == 2` | which rows measure which output |
 | `ignore DV where DVID == 3` | measurements left out on purpose |
@@ -280,14 +282,15 @@ print(u.occasions, u.starts)  # (1, 2) (48.0,)
 
 ## Covariates
 
-A data column used in a formula of the fit is a covariate, read once per unit:
+A data column used in a formula of the fit is a covariate:
 
 ```text
 CL = CL_pop*(WT/70)^0.75
 ```
 
 or inside a distribution, `estimate CL ~ lognormal(median=CL_pop*(WT/70)^0.75, cv=0.3)`.
-A covariate must have one value per unit; values that change with time are not read yet.
+Every row has a value. A covariate with one value in each unit is read once per unit; one
+whose value changes within a unit changes the parameters with time (below).
 Each unit's covariates are shown by `p.units()`:
 
 ```python
@@ -300,6 +303,62 @@ print(u.covariates)
 <unit 1: 1 dose, 11 times; conc 11>
 {'WT': 79.6}
 ```
+
+### Covariates that change within a unit
+
+A covariate whose value changes within a unit (a weight measured at each visit, a creatinine
+clearance, a concomitant drug switched on and off) is read at every time, and the parameters
+computed from it change with time: with `CL = CL_pop*(WT/70)^0.75`, each stretch of time has
+its own clearance, from the weight that holds over it, and the states carry over. Every row
+of the unit gives a value at its time: measurement rows, dose rows and rows that are neither
+(`EVID 2`), as NONMEM reads covariates. The same value twice at one time is one value; two
+different values at one time are refused.
+
+Between the rows, the value follows one of three conventions, set by the `interpolate`
+line (`p.interpolate("previous")` in Python):
+
+| Line | Between two rows at t₁ < t₂ | As |
+|---|---|---|
+| `interpolate next` (the default) | the value of the row at t₂: a row's value holds over the time from the row before up to it | NONMEM (a record's covariates apply to the advance up to that record) |
+| `interpolate previous` | the value of the row at t₁: a row's value holds from it until the next row | Monolix |
+| `interpolate linear` | a straight line from the value at t₁ to the value at t₂ | |
+
+With each, a row's own time gives its own value (a measurement is predicted with the
+covariates on its row), the first row's value holds before it and the last row's after it.
+With `next` and `previous` a parameter changes in steps, exactly where the covariate does.
+With `linear`, a parameter is computed at each row's covariate values and drawn as a straight
+line between them: this is exact when the formula is a straight line in the covariate
+(`CL = CL_pop + theta*(CRCL - 100)`), and close to the formula when the covariate changes
+little between rows.
+
+```text
+unit ID
+interpolate previous
+doses into centr
+observe conc = DV
+CL = CL_pop*(WT/70)^0.75
+```
+
+A covariate that is constant within every unit is read once per unit, whatever the
+`interpolate` line says. The summary names the covariates that change within units and the
+convention used:
+
+```text
+covariates WT changes within units; interpolate next (default)
+```
+
+In `p.units()`, such a covariate is NaN in the unit's `covariates`, and `changes` holds its
+times and values (`{'WT': ((0.0, 24.0, 48.0), (70.0, 72.5, 75.0))}`); `p.table()` gives
+each row the value at its time.
+
+What changes with time has no one value per unit, so where a result shows one value per
+unit, it is not given: in the per-unit table (`patab`) and in `result.individual()` those
+parameters and covariates are empty (NaN), and `result.model(unit=...)` (the model with the
+fitted values in) is refused for a unit whose values change. `result.predict(...)` predicts
+for one value of each covariate, as before. `method saem` refuses a covariate that changes
+within a unit in a distribution's arguments (the typical value of a unit would change with
+time): use `method laplace`, or write the covariate in a formula of the fit outside the
+distribution.
 
 ## The data as the fit reads them
 

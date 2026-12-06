@@ -59,6 +59,7 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.special import gammaln, logsumexp
 
+from . import entries as E
 from .distributions import OCCASION, SPREADS, occasion_sd
 from .laplace import INNER_MAXITER
 from .live import default_progress
@@ -129,6 +130,19 @@ def refusal(problem) -> str | None:
                 "takes normal, lognormal and logitnormal (use method laplace for the others)."
             )
     names = {d.name for d in problem._varying()}
+    changing = set(problem._changing())
+    for d in problem._varying():
+        for _, v in d.dist.args:
+            used = set(E.formula(v).names) & changing if isinstance(v, str) else set()
+            if used:
+                return (
+                    f"method saem: the distribution of {d.name} reads {sorted(used)[0]}, a "
+                    "covariate that changes within a unit, so the unit's typical value changes "
+                    "with time; saem needs one typical value per unit. Use method laplace, or "
+                    "put the covariate in a formula of the fit outside the distribution "
+                    f"(estimate {d.name}_i ~ lognormal(...), then {d.name} = {d.name}_i*"
+                    f"({sorted(used)[0]}/...)^...)."
+                )
     for d in problem._varying():
         for _, v in d.dist.args:
             if isinstance(v, str):

@@ -364,6 +364,8 @@ class Problem:
         self._unit_origin: str | None = None
         self._occasion: str | None = None
         self._occasion_origin: str | None = None
+        self._interpolate: str | None = None  # None: "next", the default
+        self._interpolate_origin: str | None = None
         self._doses: list[_Doses] = []  # several only for doses given as columns
         self._links: list[_Observe | _Ignore] = []
         self._params: list[_Estimate | _Fix] = []
@@ -416,6 +418,23 @@ class Problem:
         if not isinstance(column, str) or not _NAME.fullmatch(column):
             raise ValueError(f"occasion: give one column name, e.g. occasion OCC; got {column!r}.")
         self._occasion = column
+
+    def interpolate(self, how: str) -> None:
+        """How a covariate that changes within a unit is read between its records: ``"next"``
+        (the default, as NONMEM: a record's value holds over the time from the record before
+        up to it), ``"previous"`` (as Monolix: from the record on, until the next one) or
+        ``"linear"`` (straight lines between the records). Before a unit's first record its
+        first value holds, after the last its last; at a record's time, its own value. A
+        covariate constant within each unit is read once per unit, whatever this says."""
+        self._interpolate_origin = None
+        if self._interpolate is not None:
+            raise ValueError(f"interpolate is given twice ({self._interpolate} and {how}).")
+        if how not in U.INTERPOLATIONS:
+            raise ValueError(
+                f"interpolate: next, previous or linear, got {how!r}."
+                f"{nearest(str(how), U.INTERPOLATIONS)}"
+            )
+        self._interpolate = how
 
     def doses(
         self,
@@ -1385,7 +1404,7 @@ class Problem:
                 if d.column is not None:
                     U.constant_problems(df, unit, d.column, "the dose", add, d)
             for c in self._covariates():
-                U.constant_problems(df, unit, c, "a covariate", add, self._data)
+                U.covariate_problems(df, unit, c, add, self._data)
             out += self._link_problems(df, add)
             out += self._dose_problems(df, add)
             if len(out) == before:  # the rows are readable: build the units
@@ -1515,8 +1534,25 @@ class Problem:
                 out.append(f"{d.name} ~ normal(mean={_num(d.start)}, sd=0)")
         return out
 
+    def _changing(self) -> list[str]:
+        """The covariates that change within a unit (in the data's rows; empty without
+        data)."""
+        if self._data is None:
+            return []
+        df = self._data.table
+        unit = self._unit if self._unit in df.columns else None
+        keys = df[unit] if unit else pd.Series(1, index=df.index)
+        return [
+            c for c in self._covariates()
+            if (df[c].groupby(keys, sort=False).nunique() > 1).any()
+        ]  # fmt: skip
+
+    def _interpolation(self) -> str:
+        """How covariates that change within a unit are read: ``interpolate``, or next."""
+        return self._interpolate or "next"
+
     def _covariates(self) -> list[str]:
-        """Data columns the fit's formulas use (read once per unit)."""
+        """Data columns the fit's formulas use."""
         if self._data is None:
             return []
         columns = set(map(str, self._data.table.columns))
@@ -1595,13 +1631,20 @@ class Problem:
     def table(self) -> pd.DataFrame:
         """The data as the fit reads them, as one NONMEM-style table: a row per dose (EVID 1,
         AMT, RATE for an infusion, CMT the compartment's name) and per linked measurement
-        (EVID 0, DV, DVID the link), sorted by unit and time, with the covariates and, for a
+        (EVID 0, DV, DVID the link), sorted by unit and time, with the covariates (one that
+        changes within a unit at each row's time, as ``interpolate`` reads it) and, for a
         censored link, the limit (LLOQ). Doses set by ADDL are written out one per row.
         ``table().to_csv("data.csv", index=False, na_rep=".")`` writes it for NONMEM-style
         tools (compartments by name)."""
         rows = []
         units = self.units()
+        how = self._interpolation()
         for u in units:
+
+            def covs(t, u=u):
+                return {**u.covariates, **{c: U.covariate_at(*tv, t, how)
+                                           for c, tv in u.changes.items()}}  # fmt: skip
+
             for e in U.events(u.scenario):
                 inf = e["kind"] == "infusion"
                 rows.append(
@@ -1616,7 +1659,7 @@ class Problem:
                         "DV": np.nan,
                         "LLOQ": np.nan,
                         "_order": 0,
-                        **u.covariates,
+                        **covs(e["start"] if inf else e["time"]),
                     }
                 )
             for lhs, o in u.observations.items():
@@ -1633,7 +1676,7 @@ class Problem:
                             "DV": o.values[i],
                             "LLOQ": np.nan if o.below is None else o.below[i],
                             "_order": 1,
-                            **u.covariates,
+                            **covs(t),
                         }
                     )
         df = pd.DataFrame(rows)
@@ -1945,6 +1988,15 @@ class Problem:
                 + (f", {empty} without linked measurements (not fitted)" if empty else "")
                 + occ,
             )
+            changing = self._changing()
+            if changing or self._interpolate is not None:
+                how = self._interpolation() + (" (default)" if self._interpolate is None else "")
+                row(
+                    "covariates",
+                    (f"{', '.join(changing)} change{'s' * (len(changing) == 1)} within units"
+                     if changing else "none changes within a unit")
+                    + f"; interpolate {how}",
+                )  # fmt: skip
             for x in self._links:
                 rows = self._rows_of(x, df)
                 n = f"{int(rows.sum())} rows" + (
@@ -2121,6 +2173,8 @@ class Problem:
             lines.append(f"unit {self._unit}")
         if self._occasion is not None:
             lines.append(f"occasion {self._occasion}")
+        if self._interpolate is not None:
+            lines.append(f"interpolate {self._interpolate}")
         for d in self._doses:
             if d.cmt is not None:
                 lines.append(
@@ -2201,6 +2255,7 @@ class Problem:
             self._data,
             self._unit,
             self._occasion,
+            self._interpolate,
             tuple(self._doses),
             self._links,
             self._params,

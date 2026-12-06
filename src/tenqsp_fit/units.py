@@ -6,8 +6,9 @@ of the rows (with row numbers and what to change)."""
 
 from __future__ import annotations
 
+import math
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -77,9 +78,11 @@ class Unit:
     its ``id``, a TenQSP ``scenario`` (its doses as a regimen and the times of its
     measurements; no parameter values: those come from the fit), its ``observations`` by
     link, and its ``covariates`` (the data columns the fit's formulas use, one value per
-    unit). With an occasion column, ``occasions``: the occasions' labels in time order and
-    the time each one after the first starts (``starts``, one fewer). Two units are equal
-    when they hold the same data, whatever the rows they came from."""
+    unit). A covariate whose value changes within the unit is NaN in ``covariates``, and
+    ``changes`` holds its values and their times: ``{"WT": ((0.0, 24.0), (70.0, 75.0))}``.
+    With an occasion column, ``occasions``: the occasions' labels in time order and the time
+    each one after the first starts (``starts``, one fewer). Two units are equal when they
+    hold the same data, whatever the rows they came from."""
 
     id: object
     scenario: tq.Scenario
@@ -87,6 +90,7 @@ class Unit:
     covariates: dict
     occasions: tuple = ()
     starts: tuple = ()
+    changes: dict = field(default_factory=dict)
 
     def __eq__(self, other) -> bool:
         if not isinstance(other, Unit):
@@ -94,10 +98,11 @@ class Unit:
         return (
             self.id == other.id
             and self.scenario == other.scenario
-            and self.covariates == other.covariates
+            and _same_values(self.covariates, other.covariates)
             and self.observations == other.observations
             and self.occasions == other.occasions
             and self.starts == other.starts
+            and self.changes == other.changes
         )
 
     __hash__ = None
@@ -106,10 +111,40 @@ class Unit:
         n = len(events(self.scenario))
         obs = ", ".join(f"{k} {len(v.times)}" for k, v in self.observations.items())
         occ = f"; {len(self.occasions)} occasions" if len(self.occasions) > 1 else ""
+        tv = f"; {', '.join(self.changes)} changing" if self.changes else ""
         return (
             f"<unit {self.id}: {n} dose{'s' * (n != 1)}, {len(self.scenario.times)} times; "
-            f"{obs}{occ}>"
+            f"{obs}{occ}{tv}>"
         )
+
+
+def _same_values(a: dict, b: dict) -> bool:
+    """Two dicts of covariates are the same, NaN (a covariate that changes) equal to NaN."""
+
+    def nan(v):
+        return isinstance(v, float) and math.isnan(v)
+
+    return a.keys() == b.keys() and all(a[k] == b[k] or (nan(a[k]) and nan(b[k])) for k in a)
+
+
+INTERPOLATIONS = ("next", "previous", "linear")
+
+
+def covariate_at(times, values, t: float, how: str = "next") -> float:
+    """The value of a covariate that changes within a unit at time ``t``, from its values at
+    ``times`` (sorted, distinct): ``next`` (NONMEM: a record's value holds over the time up
+    to it), ``previous`` (Monolix: from the record on) or ``linear`` (straight lines between
+    the records). At a record's time each gives that record's value; before the first time,
+    the first value; after the last, the last."""
+    T = np.asarray(times, float)
+    V = np.asarray(values, float)
+    if how == "linear":
+        return float(np.interp(t, T, V))
+    if how == "next":
+        j = int(np.searchsorted(T, t, side="left"))
+        return float(V[min(j, len(V) - 1)])
+    j = int(np.searchsorted(T, t, side="right")) - 1
+    return float(V[max(j, 0)])
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -376,6 +411,59 @@ def constant_problems(df, unit, column, what, add, origin) -> None:
         )
 
 
+def covariate_series(df, in_unit, column, time):
+    """A covariate's values in one unit and their times, sorted by time: every row of the
+    unit with a value and a time (dose rows and other records included, as NONMEM reads
+    covariates). Returns ``(times, values, conflict)``: equal values at one time are one
+    point; ``conflict`` is the first time with two different values (None if none)."""
+    idx = np.flatnonzero(in_unit & df[column].notna().to_numpy() & ~np.isnan(time))
+    idx = idx[np.argsort(time[idx], kind="stable")]
+    times, values = [], []
+    for i in idx:
+        t, v = float(time[i]), _plain_value(df[column].iloc[i])
+        if times and t == times[-1]:
+            if v != values[-1]:
+                return tuple(times), tuple(values), t
+            continue
+        times.append(t)
+        values.append(v)
+    return tuple(times), tuple(values), None
+
+
+def covariate_problems(df, unit, column, add, origin) -> None:
+    """A covariate has a value on every row; one that changes within a unit holds numbers,
+    and one value at each time."""
+    if column not in df.columns:
+        return
+    missing = np.flatnonzero(df[column].isna().to_numpy())
+    if len(missing):
+        add(origin, f"{column} (a covariate) is missing on {rows_text(missing)}.")
+        return
+    keys = df[unit].map(plain_id) if unit in df.columns else pd.Series(1, index=df.index)
+    time = pd.to_numeric(df["TIME"], errors="coerce").to_numpy(float)
+    for k, idx in df.groupby(keys, sort=False).indices.items():
+        if df[column].iloc[idx].nunique() <= 1:
+            continue
+        in_unit = np.zeros(len(df), bool)
+        in_unit[idx] = True
+        values = pd.to_numeric(df[column].iloc[idx], errors="coerce")
+        if values.isna().any():
+            add(
+                origin,
+                f"{column} (a covariate) changes within unit {plain_id(k)} and is not a number "
+                "there; a covariate that changes with time holds numbers.",
+            )
+            return
+        _, _, conflict = covariate_series(df, in_unit, column, time)
+        if conflict is not None:
+            add(
+                origin,
+                f"{column} (a covariate) has two different values at t={D.value_text(conflict)} "
+                f"in unit {plain_id(k)}; give one value at each time.",
+            )
+            return
+
+
 def occasion_problems(df, unit, column, add, origin) -> None:
     """The occasion column: a value on every record, and within a unit each occasion one
     stretch of time (records in time order; an occasion does not come back after another)."""
@@ -444,7 +532,7 @@ class Plan:
     links: list  # (lhs, column, where) of each observe line
     ignored: list  # (column, where) of each ignore line
     censors: dict  # lhs key -> (limit: a number or a column, condition or None, lower limit)
-    covariates: list  # data columns read once per unit
+    covariates: list  # data columns the fit's formulas use
     reads: dict  # observable -> compartments it reads directly
     occasion: str | None = None  # the occasion column
 
@@ -497,7 +585,13 @@ def build(df: pd.DataFrame, plan: Plan, add, origin_of) -> list[Unit]:
         if not observations:
             continue  # no linked measurement: nothing to fit (reported in the summary)
         times = np.unique(np.concatenate([o.times for o in observations.values()]))
-        cov = {c: _plain_value(df.loc[in_unit, c].dropna().iloc[0]) for c in plan.covariates}
+        cov, changes = {}, {}
+        for c in plan.covariates:
+            ts, vs, _ = covariate_series(df, in_unit, c, time)
+            if len(set(vs)) > 1:
+                cov[c], changes[c] = math.nan, (ts, tuple(float(v) for v in vs))
+            else:
+                cov[c] = _plain_value(df.loc[in_unit, c].dropna().iloc[0])
         if not plan.doses:  # no doses line: the model's own doses (if any)
             sc = tq.Scenario(name=str(k), times=times)
         else:
@@ -507,7 +601,7 @@ def build(df: pd.DataFrame, plan: Plan, add, origin_of) -> list[Unit]:
             if plan.occasion in df.columns  # a missing column is reported by the checks
             else ((), ())
         )
-        units.append(Unit(k, sc, observations, cov, occasions, starts))
+        units.append(Unit(k, sc, observations, cov, occasions, starts, changes))
         _dose_time_problems(df, units[-1], in_unit, time, plan, add, origin_of)
     return units
 

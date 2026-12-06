@@ -202,7 +202,7 @@ def test_no_time_column():
     assert "the data have no TIME column. Did you mean 'TIM'?" in msg
 
 
-def test_dose_column_and_covariates_are_one_value_per_unit():
+def test_a_dose_column_is_one_value_per_unit_a_covariate_may_change():
     df = r_layout()
     df.loc[1, "Dose"] = 9.0
     df.loc[5, "Wt"] = 99.0
@@ -217,7 +217,7 @@ def test_dose_column_and_covariates_are_one_value_per_unit():
     p.estimate("CL_pop", 0.04)
     msg = problems(p)
     assert "Dose (the dose) changes within units 1;" in msg
-    assert "Wt (a covariate) changes within units 2;" in msg
+    assert "Wt" not in msg  # a covariate that changes within a unit is read at each time
 
 
 def test_measurement_at_a_dose_time_into_what_it_reads():

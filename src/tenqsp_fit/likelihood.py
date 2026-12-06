@@ -47,6 +47,7 @@ from . import entries as E
 from ._jax_setup import use_cache
 from .distributions import Fixed, occasion_arg, occasion_sd, quantile
 from .errors import ProblemError
+from .units import covariate_at
 
 __all__ = ["Objective", "objective"]
 
@@ -126,34 +127,132 @@ def _occasion_model(model, names, n_occ, values):
     solves a condition on time and parameters for its switch time, a segment boundary like a
     dose, so the value changes exactly at the start and the state carries over. Returns the
     model and the names of the starts."""
+    model, switches, _ = _piece_model(model, names, n_occ, values, tag="occ",
+                                      switch="occasion__start")  # fmt: skip
+    return model, switches
+
+
+def _piece_model(model, names, n, values, *, tag="piece", switch="piece__start", op="<",
+                 linear=False):  # fmt: skip
+    """The model with each parameter of ``names`` read piece by piece in time: ``p = p__piece1
+    if t < piece__start2 else (p__piece2 if ...)`` (``op``: ``<`` or ``<=``, which side of a
+    switch time its value belongs to), with new parameters ``p__piece1`` ... (one per piece,
+    set by the fit; ``values``: those to build with) and ``piece__start2`` ... (each unit's
+    switch times, from its data). ``linear``: each piece after the first is a straight line,
+    ``p__pieceK + (p__pieceKe - p__pieceK)*(t - piece__startK)*piece__invK`` from its value at
+    its start to its value at its end (``p__pieceKe``), ``piece__invK`` one over its length
+    (0 for the last). Returns the model and the names of the switch times and of the inverse
+    lengths."""
     import dataclasses
 
     from tenqsp.ir import DefinitionSpec, ParamSpec
 
     ir = model.to_ir()
-    switches = [f"occasion__start{j + 1}" for j in range(1, n_occ)]
+    switches = [f"{switch}{j + 1}" for j in range(1, n)]
+    invs = [f"piece__inv{j + 1}" for j in range(1, n)] if linear else []
+    ends = {p: [f"{p}__{tag}{j + 1}e" for j in range(1, n)] if linear else [] for p in names}
     taken = {p.name for p in ir.params} | {d.name for d in ir.definitions}
-    for n in [*switches, *(f"{p}__occ{j + 1}" for p in names for j in range(n_occ))]:
-        if n in taken:  # pragma: no cover - a name a model would hardly use
-            raise ValueError(f"the model already has a name {n}, which occasions need.")
+    new = [*switches, *invs, *(f"{p}__{tag}{j + 1}" for p in names for j in range(n))]
+    for n_ in new + [e for p in names for e in ends[p]]:
+        if n_ in taken:  # pragma: no cover - a name a model would hardly use
+            raise ValueError(f"the model already has a name {n_}, which the fit needs.")
     params = []
     for p in ir.params:
         if p.name in names:
             params += [
-                ParamSpec(f"{p.name}__occ{j + 1}", values[p.name], units=p.units)
-                for j in range(n_occ)
+                ParamSpec(f"{p.name}__{tag}{j + 1}", values[p.name], units=p.units)
+                for j in range(n)
             ]
+            params += [ParamSpec(e, values[p.name], units=p.units) for e in ends[p.name]]
         else:
             params.append(p)
     params += [ParamSpec(s, NEVER) for s in switches]
+    params += [ParamSpec(s, 0.0) for s in invs]
     defs = []
     for p in names:
-        expr = f"{p}__occ{n_occ}"
-        for j in range(n_occ - 1, 0, -1):
-            expr = f"({p}__occ{j} if t < {switches[j - 1]} else {expr})"
+
+        def piece(j, p=p):  # j counted from 1
+            v = f"{p}__{tag}{j}"
+            if not linear or j == 1:
+                return v
+            return f"({v} + ({v}e - {v})*(t - {switches[j - 2]})*{invs[j - 2]})"
+
+        expr = piece(n)
+        for j in range(n - 1, 0, -1):
+            expr = f"({piece(j)} if t {op} {switches[j - 1]} else {expr})"
         defs.append(DefinitionSpec(p, expr))
     ir = dataclasses.replace(ir, params=tuple(params), definitions=(*defs, *ir.definitions))
-    return type(model).from_ir(ir), switches
+    return type(model).from_ir(ir), switches, invs
+
+
+def _unit_pieces(u, columns, how, constant):
+    """One unit's pieces of time for covariates that change within it (``columns``: those
+    the fit's parameters read) and its occasions: ``(switch times, occasion of each piece,
+    {covariate: value at each piece's start}, {covariate: value at its end}, one over each
+    piece's length)``. ``constant``: the unit's values of the covariates that do not change.
+
+    - ``next``: a record's value holds over (previous record, record]; a switch at time s
+      is read ``t <= s``, so the value at a record's time is its own. An occasion still
+      starts at its first record (``t < s``, as without covariates that change): its start
+      is taken one floating-point step earlier.
+    - ``previous``: [record, next record), read ``t < s``.
+    - ``linear``: the pieces run between the records (and occasion starts), the value at
+      each end from straight lines between the records, flat outside them.
+    """
+    changes = {c: u.changes[c] for c in columns if c in u.changes}
+    occ = [float(s) for s in u.starts]
+    if how == "next":
+        occ = [float(np.nextafter(s, -np.inf)) for s in occ]
+    if how == "linear":
+        nodes = set()
+        for T, V in changes.values():
+            for i in range(len(T)):  # a record between two of the same value changes nothing
+                if not (0 < i < len(T) - 1 and V[i - 1] == V[i] == V[i + 1]):
+                    nodes.add(float(T[i]))
+        bounds = sorted(nodes | set(occ))
+    else:
+        bounds = set(occ)
+        for T, V in changes.values():
+            for i in range(1, len(T)):
+                if V[i] != V[i - 1]:
+                    bounds.add(float(T[i - 1] if how == "next" else T[i]))
+        bounds = sorted(bounds)
+    k = len(bounds) + 1
+    occ_arr = np.asarray(occ)
+
+    def value(c, t):
+        if c not in changes:
+            return constant[c]
+        T, V = changes[c]
+        if math.isinf(t):
+            return float(V[0] if t < 0 else V[-1])
+        return covariate_at(T, V, t, how)
+
+    if how == "linear":
+        # piece j starts at bounds[j - 1] (piece 0: before the first); its occasion counts the
+        # starts up to its start
+        start_t = [-math.inf, *bounds]
+        end_t = [*bounds, math.inf]
+        occ_of = [0] + [int(np.sum(occ_arr <= b)) for b in bounds]
+        first = {c: [value(c, bounds[0] if bounds else -math.inf)] for c in columns}
+        start = {c: first[c] + [value(c, t) for t in start_t[1:]] for c in columns}
+        end = {
+            c: [start[c][0]] + [value(c, t) if math.isfinite(t) else start[c][j + 1]
+                                for j, t in enumerate(end_t[1:])]
+            for c in columns
+        }  # fmt: skip
+        inv = [0.0] + [1.0 / (b - a) if math.isfinite(b) else 0.0
+                       for a, b in zip(start_t[1:], end_t[1:], strict=True)]  # fmt: skip
+        return bounds, occ_of, start, end, inv
+    # a time inside each piece: the value is the same all through it
+    mids = (
+        [-math.inf, *((a + b) / 2 for a, b in zip(bounds[:-1], bounds[1:], strict=True)), math.inf]
+        if bounds
+        else [-math.inf]
+    )
+    occ_of = [int(np.sum(occ_arr < m)) for m in mids]
+    start = {c: [value(c, m) for m in mids] for c in columns}
+    return bounds, occ_of, start, start, [0.0] * k
 
 
 class Objective:
@@ -296,7 +395,11 @@ class Objective:
                 if occasion is not None and k in occ_of and Z is not None:
                     key, kind, v = occ_of[k]
                     sd = occasion_sd(key, v if kind == "const" else x[v])
-                    shift = sd * Z[:, q + occasion * len(occ_spec) + iov_pos[k]]
+                    col = q + occasion * len(occ_spec) + iov_pos[k]
+                    if np.ndim(col):  # an occasion per unit
+                        shift = sd * Z[np.arange(n_units), col]
+                    else:
+                        shift = sd * Z[:, col]
                 env[name] = jnp.broadcast_to(quantile(dist, a, z, shift), (n_units,))
             for target, fn, names in formulas:
                 env[target] = jnp.broadcast_to(fn(*(env[k] for k in names)), (n_units,))
@@ -309,20 +412,95 @@ class Objective:
         for target, _, names in formulas:
             if dependent & set(names):
                 dependent.add(target)
-        per_occ = [n for n in wrt if n in dependent] if n_occ > 1 else []
-        sim_wrt = []
-        for n in wrt:
-            sim_wrt += [f"{n}__occ{j + 1}" for j in range(n_occ)] if n in per_occ else [n]
-        column = {n: (0, n) for n in wrt}
-        for n in per_occ:
-            column.update({f"{n}__occ{j + 1}": (j, n) for j in range(n_occ)})
+        # ... and those that read covariates changing within a unit (directly, through a
+        # distribution, or through a formula of the fit): read piece by piece in time
+        changing = set(problem._changing())
+        timed = set()
+        for name, _, args in spec:
+            for _, kind, v in args:
+                if kind == "formula" and (changing | timed) & set(v[1]):
+                    timed.add(name)
+        for target, _, names in formulas:
+            if (changing | timed) & set(names):
+                timed.add(target)
+        self.interpolation = problem._interpolation()
+        self.changing = tuple(sorted(changing))
+        per_piece = [n for n in wrt if n in (dependent | timed)] if timed & set(wrt) else []
+        self._pieces = None
+        if per_piece:
+            how = self.interpolation
+            used = sorted(changing)
+            parts = [_unit_pieces(u, used, how, {c: u.covariates[c] for c in used})
+                     for u in units]  # fmt: skip
+            n_pc = max(len(pt[1]) for pt in parts)
+            bounds = np.full((n_units, n_pc - 1), NEVER)
+            occ_idx = np.zeros((n_units, n_pc), np.int64)
+            inv = np.zeros((n_units, n_pc))
+            cstart = {c: np.zeros((n_units, n_pc)) for c in used}
+            cend = {c: np.zeros((n_units, n_pc)) for c in used}
+            for i, (b, o, st, en, iv) in enumerate(parts):
+                k = len(o)
+                bounds[i, : k - 1] = b
+                occ_idx[i, :k], occ_idx[i, k:] = o, o[-1]
+                inv[i, :k] = iv
+                for c in used:
+                    cstart[c][i, :k], cstart[c][i, k:] = st[c], st[c][-1]
+                    cend[c][i, :k], cend[c][i, k:] = en[c], en[c][-1]
+            occ_idx = np.minimum(occ_idx, max(n_occ - 1, 0))
+            self._pieces = dict(bounds=bounds, inv=inv, occasion=occ_idx, n=n_pc)
+            linear = how == "linear"
+            per_occ = per_piece
+            sim_wrt, column = [], {}
+            for n in wrt:
+                if n not in per_piece:
+                    sim_wrt.append(n)
+                    continue
+                for j in range(n_pc):
+                    sim_wrt.append(f"{n}__piece{j + 1}")
+                    column[f"{n}__piece{j + 1}"] = ("start", j, n)
+                for j in range(1, n_pc if linear else 0):
+                    sim_wrt.append(f"{n}__piece{j + 1}e")
+                    column[f"{n}__piece{j + 1}e"] = ("end", j, n)
+            cstart = {c: jnp.asarray(v) for c, v in cstart.items()}
+            cend = {c: jnp.asarray(v) for c, v in cend.items()}
 
-        def model_params(x, Z=None, covariates=None):
-            if not iov:
-                env = values(x, Z, covariates)
-                return jnp.stack([env[n] for n in wrt], axis=1)
-            envs = [values(x, Z, covariates, j) for j in range(n_occ if per_occ else 1)]
-            return jnp.stack([envs[column[n][0]][column[n][1]] for n in sim_wrt], axis=1)
+            def model_params(x, Z=None, covariates=None):
+                # covariates given (a prediction for a new unit): the same in every piece
+                given = covs if covariates is None else covariates
+
+                def env_at(table, j):
+                    cv = dict(given)
+                    if covariates is None:
+                        cv.update({c: table[c][:, j] for c in used})
+                    return values(x, Z, cv, occ_idx[:, j] if iov else None)
+
+                envs = {"start": [env_at(cstart, j) for j in range(n_pc)]}
+                if linear:
+                    envs["end"] = [env_at(cend, j) for j in range(n_pc)]
+                cols = []
+                for n in sim_wrt:
+                    if n in column:
+                        side, j, name = column[n]
+                        cols.append(envs[side][j][name])
+                    else:
+                        cols.append(envs["start"][0][n])
+                return jnp.stack(cols, axis=1)
+
+        else:
+            per_occ = [n for n in wrt if n in dependent] if n_occ > 1 else []
+            sim_wrt = []
+            for n in wrt:
+                sim_wrt += [f"{n}__occ{j + 1}" for j in range(n_occ)] if n in per_occ else [n]
+            column = {n: (0, n) for n in wrt}
+            for n in per_occ:
+                column.update({f"{n}__occ{j + 1}": (j, n) for j in range(n_occ)})
+
+            def model_params(x, Z=None, covariates=None):
+                if not iov:
+                    env = values(x, Z, covariates)
+                    return jnp.stack([env[n] for n in wrt], axis=1)
+                envs = [values(x, Z, covariates, j) for j in range(n_occ if per_occ else 1)]
+                return jnp.stack([envs[column[n][0]][column[n][1]] for n in sim_wrt], axis=1)
 
         self._unit_values = values
         self._wrt_named = tuple(wrt)  # the model's own names (sim_wrt: the run's)
@@ -333,7 +511,28 @@ class Objective:
         # start) takes its value at the starts, so the simulation can be built
         unvalued = [n for n in wrt if m.params[n].value is None and n not in per_occ]
         model = problem.model
-        if per_occ:
+        if per_piece:
+            P0 = np.asarray(model_params(jnp.asarray(self.x0, dtype=jnp.float64)))
+            first = {n: float(P0[0, sim_wrt.index(f"{n}__piece1")]) for n in per_piece}
+            pc = self._pieces
+            model, switches, invs = _piece_model(
+                model,
+                per_piece,
+                pc["n"],
+                first,
+                op="<=" if self.interpolation == "next" else "<",
+                linear=self.interpolation == "linear",
+            )
+            scenarios = [
+                sc.replace(params=E.merged(sc.params, {
+                    **{s: float(pc["bounds"][i, j]) for j, s in enumerate(switches)},
+                    **{s: float(pc["inv"][i, j + 1]) for j, s in enumerate(invs)},
+                }, m.tables))
+                for i, sc in enumerate(scenarios)
+            ]  # fmt: skip
+            # a new unit: one piece, its covariates the same throughout
+            self._occasion_params = {**{s: NEVER for s in switches}, **{s: 0.0 for s in invs}}
+        elif per_occ:
             env0 = values(jnp.asarray(self.x0, dtype=jnp.float64))
             model, switches = _occasion_model(
                 model, per_occ, n_occ, {n: float(env0[n][0]) for n in per_occ}
