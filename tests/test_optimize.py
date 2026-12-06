@@ -653,6 +653,21 @@ def test_a_value_on_its_bound_maps_to_a_finite_u():
     np.testing.assert_allclose(O.to_x(u, sc), x, atol=1e-14)  # logit clamps at 1e-15
 
 
+def test_a_value_at_its_upper_bound_stays_within_it():
+    """A point a rounding error past log(50), or 1.2 + 48.8 * sigmoid(40), is a little above 50
+    in floating point: the value is kept within its bounds, and the derivative there is the
+    scale's own (not 0)."""
+    import jax
+    import jax.numpy as jnp
+
+    up = np.nextafter(np.log(50.0), np.inf)  # a walk that ends a rounding error past log(50)
+    for sc, u in (([("log", 1.2, 50.0)], up), ([("logit", 1.2, 50.0)], 40.0)):
+        x = float(O.to_x(jnp.asarray([u]), sc)[0])
+        assert 1.2 <= x <= 50.0
+        d = float(jax.grad(lambda v, sc=sc: O.to_x(v, sc)[0])(jnp.asarray([u]))[0])
+        assert d != 0.0 if sc[0][0] == "log" else d >= 0.0
+
+
 def test_a_start_ending_on_a_bound_does_not_lose_the_fit(tmp_path, monkeypatch):
     """One start of several ends with its estimated sd at exactly 0 (a junk basin): the fit
     still finishes and reports the best start (before, math.log(0) raised after the

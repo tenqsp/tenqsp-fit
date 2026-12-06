@@ -165,18 +165,27 @@ def user_bounds(problem, names):
     return [written.get(n, (-np.inf, np.inf)) for n in names]
 
 
+def _within(v, lo, hi):
+    """``v`` kept within its bounds against round-off (exp(log(50)) and 1.2 + 48.8 are a
+    little above 50): the value clipped, the derivative left as it is, so a fit on a bound
+    still sees its gradient."""
+    return v + jax.lax.stop_gradient(jnp.clip(v, lo, hi) - v)
+
+
 def to_x(u, sc):
     parts = []
     for i, s in enumerate(sc):
         v = u[i]
         if s[0] == "logit":
-            v = s[1] + (s[2] - s[1]) * jax.nn.sigmoid(v)
+            v = _within(s[1] + (s[2] - s[1]) * jax.nn.sigmoid(v), s[1], s[2])
         elif s[0] == "above":
             v = s[1] + jnp.exp(v)
         elif s[0] == "below":
             v = s[1] - jnp.exp(v)
         elif s[0] == "log":
             v = jnp.exp(v)
+            if len(s) == 3:  # within bounds
+                v = _within(v, s[1], s[2])
         parts.append(v)
     return jnp.stack(parts)
 
