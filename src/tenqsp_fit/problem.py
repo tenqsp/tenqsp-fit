@@ -251,6 +251,9 @@ class _ModelInfo:
         self.observable_exprs = {o.name: o.expr for o in ir.observables}
         self.n_states = sum(ir.state_count().values())
         self.hash = ir.content_hash()
+        # where the model sets an infusion's duration or rate (RATE -2, -1 in the data)
+        self.set_by = {"duration": {d.target for d in ir.durations},
+                       "rate": {r.target for r in ir.rates}}  # fmt: skip
 
     def reads(self, observable: str) -> set[str]:
         """Compartments and fields an observable reads at the same time point, through the
@@ -1598,6 +1601,7 @@ class Problem:
             covariates=self._covariates(),
             reads={o: self._m.reads(o) for o in self._m.observables},
             occasion=self._occasion,
+            set_by=self._m.set_by,
         )
 
     def _build(self, add) -> list[U.Unit]:
@@ -1646,22 +1650,9 @@ class Problem:
                                            for c, tv in u.changes.items()}}  # fmt: skip
 
             for e in U.events(u.scenario):
-                inf = e["kind"] == "infusion"
-                rows.append(
-                    {
-                        "ID": u.id,
-                        "TIME": e["start"] if inf else e["time"],
-                        "EVID": 1,
-                        "AMT": e["rate"] * e["duration"] if inf else e["amount"],
-                        "RATE": e["rate"] if inf else 0.0,
-                        "CMT": e["target"],
-                        "DVID": None,
-                        "DV": np.nan,
-                        "LLOQ": np.nan,
-                        "_order": 0,
-                        **covs(e["start"] if inf else e["time"]),
-                    }
-                )
+                rows.append({"ID": u.id, **_dose_record(e), "DVID": None, "DV": np.nan,
+                             "LLOQ": np.nan, "_order": 0,
+                             **covs(e["time"] if "time" in e else e["start"])})  # fmt: skip
             for lhs, o in u.observations.items():
                 for i, t in enumerate(o.times):
                     rows.append(
@@ -1671,6 +1662,8 @@ class Problem:
                             "EVID": 0,
                             "AMT": np.nan,
                             "RATE": np.nan,
+                            "SS": np.nan,
+                            "II": np.nan,
                             "CMT": None,
                             "DVID": lhs,
                             "DV": o.values[i],
@@ -1688,8 +1681,11 @@ class Problem:
         df = df.drop(columns=["_unit", "_order"]).reset_index(drop=True)
         if not self._censors:
             df = df.drop(columns="LLOQ")
-        if "RATE" in df and not (df["RATE"].fillna(0) > 0).any():
+        if "RATE" in df and not (df["RATE"].fillna(0) != 0).any():
             df = df.drop(columns="RATE")
+        for c in ("SS", "II"):
+            if c in df and not (df[c].fillna(0) != 0).any():
+                df = df.drop(columns=c)
         return df
 
     def plot_data(self, *, log: bool = False, ncols: int = 3):
@@ -2319,3 +2315,29 @@ def formula_model_doses(model: str) -> str:
         "to go. Put the dose in a formula of the model as a parameter (D, say) and set it from "
         "a data column, one value per unit: D = DOSE."
     )
+
+
+def _dose_record(e: dict) -> dict:
+    """A TenQSP event as a NONMEM record: a reset is EVID 3; a dose is EVID 1 with AMT, RATE
+    (0 a bolus; -1 or -2 a rate or duration the model sets) and, at steady state, SS (1 the
+    state replaced, 2 added) and II."""
+    if e["kind"] == "reset":
+        return {"TIME": e["time"], "EVID": 3, "AMT": np.nan, "RATE": np.nan, "SS": np.nan,
+                "II": np.nan, "CMT": None}  # fmt: skip
+    inf = e["kind"] == "infusion"
+    if not inf:
+        amt, rate = e["amount"], 0.0
+    elif e.get("model") is not None:
+        amt, rate = e["total"], -1.0 if e["model"] == "rate" else -2.0
+    else:
+        amt, rate = e["rate"] * e["duration"], e["rate"]
+    steady = e.get("steady")
+    return {
+        "TIME": e["start"] if inf else e["time"],
+        "EVID": 1,
+        "AMT": amt,
+        "RATE": rate,
+        "SS": {None: 0.0, "replace": 1.0, "add": 2.0}[steady],
+        "II": e["interval"] if steady else 0.0,
+        "CMT": e["target"],
+    }
