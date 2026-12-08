@@ -316,3 +316,21 @@ def test_replicates_that_reached_the_best_are_compared():
         g.severity == "warning"
         and "disagree by more than a standard error: a (3.0 SE)" in g.message
     )
+
+
+def test_a_shape_the_data_do_not_determine():
+    """A Box-Cox power whose interval covers 0 and a Student-t's df whose interval reaches far:
+    noted against the simpler family (no Laplace objective here: no -2LL comparison)."""
+    from tenqsp_fit.distributions import Distribution
+
+    table = pd.DataFrame({"quantity": ["ka.power", "CL.df"], "CI 2.5 %": [-0.25, 2.0],
+                          "CI 97.5 %": [1.75, 400.0]})  # fmt: skip
+    res = SimpleNamespace(
+        objective=SimpleNamespace(varying=[("ka", Distribution("boxcox", ())),
+                                           ("CL", Distribution("logstudent", ()))]),
+        names=("ka.power", "CL.df"), estimates={"ka.power": 0.75, "CL.df": 9.0},
+        table=lambda: table,
+    )  # fmt: skip
+    a, b = Dr._shapes(res)
+    assert "covers 0" in a.message and "the lognormal" in a.message and "power=fix(0)" in a.remedy
+    assert "reaches past 100" in b.message and "df=fix(1000)" in b.remedy

@@ -21,8 +21,8 @@ something else.
 | Not yet | Instead, for now |
 |---|---|
 | a spread between occasions for a quantity that does not vary between units, or for one entry of a parameter per category | a small spread between units; a formula of the fit for the entry |
-| Box-Cox and other distributions with a shape parameter (`boxcox`), and fitting a shape parameter by profile | `lognormal`, `logitnormal`, `normal`, `exponential`, `weibull` |
-| `gamma` and `beta` as distributions between units | `lognormal` (gamma(mean, cv=1) is the `exponential`); `logitnormal` for values in (0, 1). Both can be priors already |
+| `gamma`, `beta`, `boxcox`, `student` and `logstudent` under `method saem` | `method laplace` or `nuts` |
+| `boxcox`, `student` and `logstudent` as priors | `normal`, `lognormal`, `gamma`, ... |
 | mixture models | — |
 | priors on correlations other than LKJ(2) | — |
 | `nuts` sampling a `correlate` block of three or more without an edge (by the Cholesky factor of its correlation matrix) | blocks of two, or `laplace`; see [the limits of `nuts`](methods/nuts.md#limits) |

@@ -202,6 +202,50 @@ def test_the_potential_is_the_log_posterior(tmp_path):
     np.testing.assert_allclose(a, b, rtol=0, atol=1e-6)
 
 
+def test_the_potential_with_a_shape_between_units(tmp_path):
+    """The same, with A ~ boxcox (its power estimated, default prior normal(start, 1)) and no
+    correlation: each unit's A is the Box-Cox transform of its score."""
+    from tenqsp_fit.laplace import Laplace
+    from tenqsp_fit.nuts import Posterior
+
+    est = ("estimate A ~ boxcox(median=8, sdlog=0.2, power=0.5)\n"
+           "estimate B ~ normal(mean=0.5, sd=1)\nestimate k = 0.2\n")  # fmt: skip
+    p = lin_problem(tmp_path, correlate=False, estimate=est)
+    p._method = None
+    p.method("nuts")
+    lap = Laplace(p)
+    post = Posterior(p, lap, lap._cond)
+    assert post.names == ("A.median", "A.sdlog", "A.power", "B.mean", "B.sd", "k", "y.additive")
+    units = [d for _, d in lin_table().groupby("ID")]
+    rng = np.random.default_rng(6)
+
+    def by_hand(u, E):
+        med, sl, lam, mB, sB, k, sig = (np.exp(u[0]), np.exp(u[1]), u[2], u[3], np.exp(u[4]),
+                                        np.exp(u[5]), np.exp(u[6]))  # fmt: skip
+        eta = sl * E[:, 0]
+        A = med * np.exp(np.expm1(lam * eta) / lam)
+        nll = 0.0
+        for i, d in enumerate(units):
+            f = A[i] * np.exp(-k * d.TIME.to_numpy()) + mB + sB * E[i, 1]
+            nll -= st.norm(f, sig).logpdf(d.DV.to_numpy()).sum()
+        lp = (st.lognorm(2, scale=8).logpdf(med) + st.lognorm(2, scale=0.2).logpdf(sl)
+              + st.norm(0.5, 1).logpdf(lam) + st.norm(0.5, 1).logpdf(mB)
+              + st.lognorm(2, scale=1).logpdf(sB) + st.lognorm(2, scale=0.2).logpdf(k)
+              + st.lognorm(2, scale=0.5).logpdf(sig))  # fmt: skip
+        logjac = u[0] + u[1] + u[4] + u[5] + u[6]
+        return nll + 0.5 * np.sum(E**2) - lp - logjac
+
+    vals = []
+    for _ in range(3):
+        u = np.array([np.log(9), np.log(0.25), 0.4, 0.8, np.log(0.6), np.log(0.28), np.log(0.35)])
+        u = u + 0.1 * rng.normal(size=7)
+        E = rng.normal(size=(8, 2))
+        flat = jnp.asarray(np.concatenate([u, E.ravel()]))
+        vals.append((float(post.potential(flat)), by_hand(u, E)))
+    a, b = np.array(vals).T
+    np.testing.assert_allclose(a, b, rtol=0, atol=1e-6)
+
+
 # ----------------------------------------------------------------------------- sampling
 PRIORS_PK = (
     "prior ka ~ lognormal(median=1.5, sdlog=0.5)\n"

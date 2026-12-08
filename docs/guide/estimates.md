@@ -36,16 +36,46 @@ Every argument is named. The families and the ways of writing them are TenQSP's:
 | `logitnormal` | `(median, sdlogit)`: a value in (0, 1), normal on the logit scale | yes | yes |
 | `exponential` | `(mean)` or `(rate)` | yes | yes |
 | `weibull` | `(shape, scale)` | yes | yes |
-| `gamma` | `(shape, rate)`, `(shape, scale)`, `(mean, sd)`, `(mean, var)`, `(mean, cv)` | later | yes |
-| `beta` | `(alpha, beta)`, `(mean, concentration)`, `(mean, var)`, `(mean, sd)` | later | yes |
+| `gamma` | `(shape, rate)`, `(shape, scale)`, `(mean, sd)`, `(mean, var)`, `(mean, cv)` | yes | yes |
+| `beta` | `(alpha, beta)`, `(mean, concentration)`, `(mean, var)`, `(mean, sd)`: a value in (0, 1) | yes | yes |
+| `boxcox` | `(median, sdlog, power)` | yes | no |
+| `student` | `(mean, sd, df)` | yes | no |
+| `logstudent` | `(median, sdlog, df)` | yes | no |
 | `uniform` | `(lower, upper)` | no | yes |
 
 In a lognormal, `median` is the typical value; `mean` is the arithmetic mean, higher by a
-factor exp(sdlog²/2). A family that cannot be used between units yet says so:
+factor exp(sdlog²/2). `gamma(mean, cv=1)` is the exponential; as the CV falls, the gamma
+approaches the normal. A beta's `concentration` is alpha + beta (larger: less spread).
+
+### Skewness and heavy tails: `boxcox`, `student`, `logstudent`
+
+When a lognormal does not describe how a parameter spreads between units, three families add
+one number, a **shape**, to a location and a spread:
+
+- `boxcox(median=1.5, sdlog=0.5, power=0.5)`: the lognormal with its log-scale effect Box-Cox
+  transformed (Petersson et al. 2009, as in NONMEM), `median * exp(((e^eta)^power - 1) /
+  power)` with `eta ~ normal(0, sdlog)`. `power=0` is the lognormal; a positive power skews
+  further to the right (a long tail of high values), a negative one to the left. `median`
+  stays the median.
+- `student(mean=20, sd=4, df=5)`: a Student-t with `df` degrees of freedom. Its tails are
+  heavier than the normal's, so a few units far from the rest pull the population values
+  less. `sd` is its scale, the SD of the normal it approaches as `df` grows (its own SD is
+  `sd * sqrt(df / (df - 2))`).
+- `logstudent(median=2, sdlog=0.3, df=5)`: positive, a Student-t on the log scale (the
+  lognormal with heavier tails).
+
+The shape is estimated like the other numbers, or held: `power=fix(0.5)`, `df=fix(4)`. The
+shape is often weakly determined. After the fit, the doctor reports its 95 % interval against
+the simpler family it contains (power 0, the lognormal; many degrees of freedom, the normal or
+lognormal), and, after `method laplace`, −2LL with the shape at that simpler value and the
+other estimates held: at most what estimating the shape gained. `method saem` takes normal,
+lognormal and logitnormal only; use `laplace` or `nuts` for the other families.
+
+A family that is not usable where it is written says so:
 
 ```text
-line 7: estimate g ~ gamma(shape=2, rate=2)
-gamma between units arrives in a later release; lognormal is close for most data, and gamma(mean, cv=1) is the exponential.
+line 13: prior ka.median ~ student(mean=1, sd=1, df=4)
+student is a distribution between units, not a prior; priors are normal, lognormal, exponential, logitnormal, weibull, gamma, beta and uniform.
 ```
 
 ### The scale of each estimate
@@ -57,7 +87,8 @@ step outside its range:
 |---|---|
 | one value with a positive start, a median, an SD, a CV | the log scale (stays positive) |
 | `normal`'s mean, `lognormal`'s meanlog, one value with a start of 0 or below | as is (any sign) |
-| a value with bounds `in (lo, hi)`, a logitnormal's median | within the bounds (a logit scale) |
+| `student`'s mean, `boxcox`'s power | as is (any sign) |
+| a value with bounds `in (lo, hi)`, a logitnormal's median, a beta's mean | within the bounds (a logit scale) |
 | a value with one bound, `in (lo, inf)` or `in (-inf, hi)` | above lo as lo + e<sup>u</sup>, below hi as hi − e<sup>u</sup> |
 | a correlation | within (−1, 1) |
 
