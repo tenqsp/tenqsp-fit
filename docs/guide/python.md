@@ -35,6 +35,7 @@ can be kept.
 | `likelihood conc: <log-density>` | `p.likelihood("conc", "<log-density>")`, or a Python function (below) |
 | `prior ke ~ lognormal(median=0.08, sdlog=0.5)` | `p.prior("ke", tf.lognormal(median=0.08, sdlog=0.5))` |
 | `method nuts chains=4` | `p.method("nuts", chains=4)` |
+| `method nuts centred=CL,V` | `p.method("nuts", centred=["CL", "V"])` |
 | `options starts=8 seed=1` | `p.options(starts=8, seed=1)` |
 
 The model is a TenQSP model: `tq.load("model.tq")`, `tq.Model.from_text(...)`, or one built

@@ -69,6 +69,7 @@ DF_ABOUT_NORMAL = 1000.0  # the df that stands for the normal limit (within 0.1 
 SHAPE_SHORT = 0.01  # -2LL lower at the simpler shape by more than this: stopped short
 SPREAD_ZERO = 0.01  # a spread (sd, sdlog, cv, sdlogit) below this; a var below its square
 SHRINKAGE = 0.30
+CENTRED_SHRINKAGE = 0.20  # below this, a parameter's units are well determined: centred
 FEW_OCCASIONS = 10  # units with two occasions or more, below which a spread between them is weak
 FAILED_SHARE = 0.01  # failed runs above this share of the fit's runs: a warning
 TIGHTEN = 100.0  # the tolerance and gradient checks run at rtol / TIGHTEN
@@ -155,6 +156,7 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
         out += _contraction(result)
         out += _weak_posterior(result)
         out += _shapes(result)
+        out += _centring(result)
     else:
         out += _converged(result)
         out += _determination(result)
@@ -771,6 +773,55 @@ def _shrinkage(result) -> list[Finding]:
         "of them (and of their relation to covariates) are unreliable.",
         "judge the model by the VPC, not by the units' values.",
     )]  # fmt: skip
+
+
+def _centring(result) -> list[Finding]:
+    """After NUTS: which varying parameters would likely sample better the other way, by
+    their shrinkage at the fast fit. Well-determined units (low shrinkage) tie the normal
+    scores to the population values, which NUTS crosses in many small steps; units the data
+    say little about (high shrinkage) make a funnel for the centred values."""
+    from .nuts import _NORMAL_SCALE
+
+    start = getattr(result, "start", None)
+    sh = getattr(start, "shrinkage", {}) or {}
+    cond = getattr(result.objective, "_cond", result.objective)
+    varying = dict(getattr(cond, "varying", ()))
+    if not sh or not varying:
+        return []
+    centred = getattr(getattr(result, "posterior", None), "centred", []) or []
+    names = [n for n, _ in cond.varying]
+    is_centred = {names[k] for k in centred}
+    out = []
+    low = [n for n in names if n not in is_centred and sh.get(n, 1.0) < CENTRED_SHRINKAGE
+           and varying[n].name in _NORMAL_SCALE]  # fmt: skip
+    for c in result.problem._correlations:  # a correlation block goes together
+        if set(c.names) & set(low) and not all(sh.get(a, 1.0) < CENTRED_SHRINKAGE
+                                               and varying[a].name in _NORMAL_SCALE
+                                               for a in c.names):  # fmt: skip
+            low = [n for n in low if n not in c.names]
+    if low:
+        items = ", ".join(f"{n} {100 * sh[n]:.0f} %" for n in low)
+        suggest = ",".join(sorted(is_centred | set(low), key=names.index))
+        out.append(Finding(
+            "centring", "note",
+            f"shrinkage below {100 * CENTRED_SHRINKAGE:.0f} % at the fast fit: {items}. The "
+            "data determine each unit's value well, so NUTS may need fewer steps per draw "
+            "sampling the values themselves than their normal scores.",
+            f"method nuts centred={suggest}",
+            {"shrinkage": {n: sh[n] for n in low}},
+        ))  # fmt: skip
+    high = [n for n in names if n in is_centred and sh.get(n, 0.0) > SHRINKAGE]
+    if high:
+        items = ", ".join(f"{n} {100 * sh[n]:.0f} %" for n in high)
+        out.append(Finding(
+            "centring", "note",
+            f"sampled centred with shrinkage above {100 * SHRINKAGE:.0f} % at the fast fit: "
+            f"{items}. The data say little about each unit's value, which makes a funnel for "
+            "the centred values (divergences, a low ESS of the spread).",
+            "leave " + ", ".join(high) + " out of centred= (sampled from normal scores).",
+            {"shrinkage": {n: sh[n] for n in high}},
+        ))  # fmt: skip
+    return out
 
 
 def failed_text(result) -> str:

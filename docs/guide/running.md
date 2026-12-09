@@ -84,7 +84,8 @@ or in Python, `problem.options(starts=4, seed=1, rtol=1e-8)`. Every option and i
 | `se` | `hessian` | the standard errors: from the Hessian of −2LL (NONMEM's `$COV MATRIX=R`), or `sandwich`, \(H^{-1} S H^{-1}\) with S from each unit's gradient (NONMEM's default `$COV`; methods `laplace` and `saem`) |
 
 `method nuts` has its own options on the method line: `method nuts chains=4 warmup=1000
-samples=1000 target_accept=0.9` (those are the defaults; see [NUTS](../methods/nuts.md)), and
+samples=1000 target_accept=0.9` (those are the defaults), and `centred=CL,V` to sample those
+varying parameters centred (see [NUTS](../methods/nuts.md#centred-or-non-centred)), and
 so has `method saem`: `method saem explore=150 smooth=100 replicates=3 samples=1000` (see
 [SAEM](../methods/saem.md)).
 

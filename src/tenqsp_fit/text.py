@@ -503,7 +503,10 @@ class _Reader:
 
 def _options(text: str) -> dict:
     out = {}
-    for item in re.split(r"[\s,]+", text.strip()):
+    # items apart by spaces or commas; a comma not before the next key=value stays in the
+    # value (method nuts centred=CL,V)
+    for item in re.split(rf"\s*,\s*(?={_NAME}=)|\s+", text.strip()):
+        item = item.rstrip(",")
         if not item:
             continue
         kv = re.fullmatch(rf"({_NAME})=(\S+)", item)

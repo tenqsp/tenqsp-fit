@@ -5,7 +5,10 @@
 **What is sampled.** The estimated quantities on their estimation scales (log, logit, as is;
 ``u``) and, when parameters vary between units, each unit's standard-normal scores ``E``
 (non-centred: the scores of ``laplace`` are ``Z = E L'``, ``L L' = R`` the correlation matrix
-of the ``correlate`` lines). The potential (minus the log posterior) is
+of the ``correlate`` lines). With ``centred=``, the parameters named are sampled as each unit's
+value on the scale where its family is normal, ``w = location + scale z``, and ``|E|^2/2``
+below becomes for them minus the log density of w under the population distribution
+(``Posterior.score_density``). The potential (minus the log posterior) is
 
     U = -2LL/2 + |E|^2/2 - log prior(x) - log |dx/du|,
 
@@ -68,6 +71,68 @@ def _log_jacobian(u, sc):
     return sum(parts) if parts else 0.0
 
 
+# the families NUTS can sample centred: normal on a scale (the unit's value there is the
+# location plus the scale times its score)
+_NORMAL_SCALE = {
+    "normal": lambda v: v,
+    "lognormal": jnp.log,
+    "logitnormal": jax.scipy.special.logit,
+}
+
+
+def centred_columns(problem, cond) -> list[int]:
+    """The columns of the scores sampled centred (``method nuts centred=``), checked: those
+    of the varying parameters named (all of them for ``all``), normal, lognormal or
+    logitnormal, a correlation block all centred or all not, no distribution of theirs
+    reading another varying parameter."""
+    from . import entries as E
+    from .errors import ProblemError, nearest
+
+    value = (problem._method.options if problem._method else {}).get("centred", False)
+    if value is False:
+        return []
+    varying = [name for name, _ in cond.varying]
+    names = varying if value == "all" else list(value.split(","))
+    problems = []
+    for n in names:
+        if n not in varying:
+            problems.append(
+                f"method nuts: centred={n}: {n} does not vary between units"
+                + (f".{nearest(n, varying)}" if varying else "; nothing does.")
+                + (f" Varying: {', '.join(varying)}." if varying else "")
+            )
+    chosen = [n for n in names if n in varying]
+    dists = dict(cond.varying)
+    for n in chosen:
+        family = dists[n].name
+        if family not in _NORMAL_SCALE:
+            problems.append(
+                f"method nuts: {n} ~ {family} cannot be sampled centred (only normal, lognormal "
+                "and logitnormal, normal on some scale); leave it out of centred= (sampled "
+                "from its normal score, the default)."
+            )
+        reads = set()
+        for _, v in dists[n].args:
+            if isinstance(v, str):
+                reads |= set(E.formula(v).names)
+        others = sorted(reads & (set(varying) - {n}))
+        if others:
+            problems.append(
+                f"method nuts: {n} cannot be sampled centred: its distribution reads "
+                f"{', '.join(others)}, which also varies between units."
+            )
+    for c in problem._correlations:
+        inside = [a for a in c.names if a in chosen]
+        if inside and len(inside) != len(c.names):
+            problems.append(
+                f"method nuts: correlate {', '.join(c.names)}: centred= takes all of them or "
+                f"none (centred={','.join(dict.fromkeys(chosen + list(c.names)))})."
+            )
+    if problems:
+        raise ProblemError(problems)
+    return sorted(varying.index(n) for n in dict.fromkeys(chosen))
+
+
 class Posterior:
     """The potential of a problem (minus its log posterior) over the flat vector
     ``[u, E.ravel()]``, and the maps back to the quantities and the units' scores."""
@@ -88,16 +153,61 @@ class Posterior:
         position = {name: k for k, (name, _) in enumerate(cond.varying)}
         self._blocks = [[position[a] for a in c.names] for c in problem._correlations]
         self.d = self.p + self.n * self.q
+        # the centred scores (between units; occasions' stay non-centred) and the others
+        self.centred = centred_columns(problem, cond)
+        self._C = jnp.asarray(self.centred, dtype=int)
+        self._N = jnp.asarray([k for k in range(self.q) if k not in self.centred], dtype=int)
+        self._scale_of = [_NORMAL_SCALE[cond.varying[k][1].name] for k in self.centred]
 
     def split(self, flat):
         return flat[: self.p], flat[self.p :].reshape(self.n, self.q)
 
-    def scores(self, x, E):
-        """The units' scores Z (laplace's) from the standard-normal E."""
+    def scores(self, x, W):
+        """The units' scores Z (laplace's) from the sampled W: the standard-normal E of the
+        non-centred columns (``Z = E L'``), each unit's value on the scale where its family
+        is normal in the centred ones (``Z = (w - location) / scale``)."""
         if not self.q:
             return None
-        L = jnp.linalg.cholesky(self.lap._R(x))
-        return E @ L.T
+        R = self.lap._R(x)
+        if not self.centred:
+            return W @ jnp.linalg.cholesky(R).T
+        Z = jnp.zeros_like(W)
+        if self._N.size:
+            L = jnp.linalg.cholesky(R[jnp.ix_(self._N, self._N)])
+            Z = Z.at[:, self._N].set(W[:, self._N] @ L.T)
+        loc, scale = self.location_scale(x)
+        return Z.at[:, self._C].set((W[:, self._C] - loc) / scale)
+
+    def location_scale(self, x):
+        """Each unit's location and scale (units, centred) of the centred parameters on the
+        scale where their family is normal (log for a lognormal, logit for a logitnormal),
+        covariate formulas included: their values at scores 0 and 1 there."""
+        Z0 = jnp.zeros((self.n, self.q))
+        env0 = self.cond._unit_values(x, Z0)
+        env1 = self.cond._unit_values(x, Z0.at[:, self._C].set(1.0))
+        loc, scale = [], []
+        for k, g in zip(self.centred, self._scale_of, strict=True):
+            name = self.cond.varying[k][0]
+            a = g(env0[name])
+            loc.append(a)
+            scale.append(g(env1[name]) - a)
+        return jnp.stack(loc, axis=1), jnp.stack(scale, axis=1)
+
+    def score_density(self, x, W, Z):
+        """Minus the log density of the sampled W given the quantities: standard normal for
+        the non-centred columns; for the centred ones the population distribution of the
+        units' values (correlated as written), with the Jacobian of the scale."""
+        if not self.q:
+            return 0.0
+        if not self.centred:
+            return 0.5 * jnp.sum(W * W)
+        out = 0.5 * jnp.sum(W[:, self._N] ** 2) if self._N.size else 0.0
+        Zc = Z[:, self._C]
+        Lc = jnp.linalg.cholesky(self.lap._R(x)[jnp.ix_(self._C, self._C)])
+        sol = jax.scipy.linalg.solve_triangular(Lc, Zc.T, lower=True)
+        _, scale = self.location_scale(x)
+        return (out + 0.5 * jnp.sum(sol * sol) + self.n * jnp.sum(jnp.log(jnp.diag(Lc)))
+                + jnp.sum(jnp.log(jnp.abs(scale))))  # fmt: skip
 
     def log_prior(self, x):
         lp = sum(p.log_density(x[i]) for i, p in self._at) if self._at else 0.0
@@ -112,10 +222,10 @@ class Posterior:
         return sum(jnp.sum(t) for t in c._terms(x, c._run(c._model_params(x, Z))).values())
 
     def potential(self, flat):
-        u, E = self.split(flat)
+        u, W = self.split(flat)
         x = to_x(u, self.sc)
-        Z = self.scores(x, E)
-        return (0.5 * self.m2ll(x, Z) + 0.5 * jnp.sum(E * E) - self.log_prior(x)
+        Z = self.scores(x, W)
+        return (0.5 * self.m2ll(x, Z) + self.score_density(x, W, Z) - self.log_prior(x)
                 - _log_jacobian(u, self.sc))  # fmt: skip
 
     def flat(self, x, Z):
@@ -123,9 +233,18 @@ class Posterior:
         u = np.asarray(to_u(np.asarray(x), self.sc))
         if not self.q:
             return u
-        L = np.linalg.cholesky(np.asarray(self.lap._R(jnp.asarray(x))))
-        E = np.linalg.solve(L, np.asarray(Z).T).T
-        return np.concatenate([u, E.ravel()])
+        xj = jnp.asarray(x, dtype=jnp.float64)
+        R = np.asarray(self.lap._R(xj))
+        Z = np.asarray(Z, float)
+        W = np.zeros_like(Z)
+        N = np.asarray(self._N, int)
+        if N.size:
+            L = np.linalg.cholesky(R[np.ix_(N, N)])
+            W[:, N] = np.linalg.solve(L, Z[:, N].T).T
+        if self.centred:
+            loc, scale = (np.asarray(a) for a in self.location_scale(xj))
+            W[:, self.centred] = loc + scale * Z[:, self.centred]
+        return np.concatenate([u, W.ravel()])
 
 
 def _curvature(grad, flat0):
