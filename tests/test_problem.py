@@ -360,8 +360,10 @@ def test_estimate_checks():
         p.estimate("ka", 2.0, bounds=(0, 1))
     with pytest.raises(ValueError, match="state or an observable"):
         p.estimate("depot", 1.0)
-    with pytest.raises(ValueError, match="arrives in a later release"):
-        p.estimate("CL", tf.gamma(mean=1, cv=0.5))
+    with pytest.raises(ValueError, match="uniform is a prior"):
+        p.estimate("CL", tf.uniform(lower=0, upper=1))
+    with pytest.raises(ValueError, match="not a prior"):
+        p.prior("ke", tf.student(mean=0, sd=1, df=4))
     with pytest.raises(ValueError, match="between -1 and 1"):
         p.correlate("ka", "CL", start=1.5)
 
@@ -664,3 +666,43 @@ def test_an_error_model_argument_is_not_a_formula(folder, monkeypatch):
     m = tq.Model.from_text(PK + "observable conc2 = centr*ke/CL\n")
     with pytest.raises(tf.FitTextError, match=r"name of an estimated or fixed quantity"):
         tf.Problem.from_text(TWO_LINKS.replace("additive(s)", "additive(2*s)"), model=m)
+
+
+def test_more_families_between_units():
+    """gamma, beta, boxcox, student and logstudent between units: their quantities, scales
+    and bounds; a shape held with fix(); what each refuses."""
+    p = tf.Problem(tq.Model.from_text(PK))
+    p.estimate("ka", tf.boxcox(median=1.5, sdlog=0.5, power=0))
+    p.estimate("CL", tf.gamma(mean=0.04, cv=0.3))
+    p.estimate("ke", tf.student(mean=0.08, sd=0.02, df=tf.fix(4)))
+    assert p.estimated() == ["ka.median", "ka.sdlog", "ka.power", "CL.mean", "CL.cv", "ke.mean",
+                             "ke.sd"]  # fmt: skip
+    names, _, _ = p._starts()
+    kinds = dict(zip(names, p._kinds(names), strict=True))
+    assert kinds["ka.power"] == "as is" and kinds["ke.mean"] == "as is"
+    q = tf.Problem(tq.Model.from_text(PK))
+    q.estimate("ka", tf.beta(mean=0.4, concentration=10))
+    q.estimate("CL", tf.logstudent(median=0.04, sdlog=0.3, df=5))
+    names, _, bounds = q._starts()
+    assert dict(zip(names, bounds, strict=True))["ka.mean"] == (0.0, 1.0)
+    with pytest.raises(ValueError, match="'cv' must be > 0"):
+        tf.gamma(mean=1, cv=0)  # spread 0 is for the families with a one-value form
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        tf.beta(mean=1.2, concentration=3)
+    with pytest.raises(ValueError, match="'df' must be > 0"):
+        tf.student(mean=0, sd=1, df=0)
+    with pytest.raises(TypeError, match="gamma takes none"):
+        tf.gamma(mean=1, cv=0.2, cv_occasion=0.1)
+    assert "sdlog_occasion=0.1" in str(tf.boxcox(median=1, sdlog=0.2, power=0.1,
+                                                 sdlog_occasion=0.1))  # fmt: skip
+    with pytest.raises(ValueError, match="boxcox is a distribution between units, not a prior"):
+        q.prior("CL.median", tf.boxcox(median=1, sdlog=1, power=0))
+    text = PK + (
+        "fit f\nunit ID\nestimate ka ~ logstudent(median=1.5, sdlog=0.5, df=fix(4))\n"
+        "estimate CL ~ gamma(mean=0.04*(WT/70), cv=0.3)\nestimate ke = 0.08\n"
+        "error conc ~ additive(1)\nmethod saem\n"
+    )
+    r = tf.Problem.from_text(text)
+    assert str(r._varying()[0].dist) == "logstudent(median=1.5, sdlog=0.5, df=fix(4))"
+    with pytest.raises(tf.ProblemError, match="saem takes normal, lognormal and logitnormal"):
+        r.check()

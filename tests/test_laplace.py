@@ -11,7 +11,10 @@ import pandas as pd
 import pytest
 import tenqsp as tq
 from scipy.optimize import minimize
+from scipy.stats import beta as beta_d
+from scipy.stats import gamma as gamma_d
 from scipy.stats import multivariate_normal, norm, weibull_min
+from scipy.stats import t as t_d
 
 import tenqsp_fit as tf
 from tenqsp_fit.distributions import quantile
@@ -93,6 +96,10 @@ def test_laplace_is_exact_for_a_linear_model(tmp_path):
     [
         ("lognormal(median=8, sdlog=0.2)", [9.0, 0.25, 0.8, 0.6, 0.28, 0.2, 0.4]),
         ("weibull(shape=5, scale=10)", [6.0, 9.0, 0.8, 0.6, 0.28, 0.2, 0.4]),  # a shape
+        ("gamma(mean=8, cv=0.2)", [9.0, 0.25, 0.8, 0.6, 0.28, 0.2, 0.4]),
+        ("boxcox(median=8, sdlog=0.2, power=0.5)", [9.0, 0.25, 0.4, 0.8, 0.6, 0.28, 0.2, 0.4]),
+        ("student(mean=8, sd=2, df=5)", [9.0, 1.8, 6.0, 0.8, 0.6, 0.28, 0.2, 0.4]),
+        ("logstudent(median=8, sdlog=0.2, df=5)", [9.0, 0.25, 6.0, 0.8, 0.6, 0.28, 0.2, 0.4]),
     ],
 )
 def test_gradient_by_the_implicit_function_theorem(tmp_path, dist, x, quadratic):
@@ -256,6 +263,20 @@ def test_censored_values_with_laplace(tmp_path):
         ("logitnormal", {"median": 0.3, "sdlogit": 0.7},
          lambda q: 1 / (1 + np.exp(-(np.log(0.3 / 0.7) + 0.7 * norm.ppf(q))))),
         ("weibull", {"shape": 1.7, "scale": 3.0}, lambda q: weibull_min(1.7, scale=3).ppf(q)),
+        ("gamma", {"mean": 2.0, "cv": 0.5}, lambda q: gamma_d(4, scale=0.5).ppf(q)),
+        ("gamma", {"shape": 0.3, "rate": 2.0}, lambda q: gamma_d(0.3, scale=0.5).ppf(q)),
+        ("gamma", {"mean": 2.0, "sd": 0.1}, lambda q: gamma_d(400, scale=0.005).ppf(q)),
+        ("beta", {"mean": 0.3, "concentration": 10.0}, lambda q: beta_d(3, 7).ppf(q)),
+        ("beta", {"alpha": 0.4, "beta": 30.0}, lambda q: beta_d(0.4, 30).ppf(q)),
+        ("beta", {"mean": 0.9, "sd": 0.05}, lambda q: beta_d(0.9 * 35, 0.1 * 35).ppf(q)),
+        ("student", {"mean": 1.0, "sd": 0.5, "df": 3.0}, lambda q: 1 + 0.5 * t_d(3).ppf(q)),
+        ("student", {"mean": 0.0, "sd": 1.0, "df": 0.8}, lambda q: t_d(0.8).ppf(q)),
+        ("logstudent", {"median": 2.0, "sdlog": 0.3, "df": 6.0},
+         lambda q: 2 * np.exp(0.3 * t_d(6).ppf(q))),
+        ("boxcox", {"median": 2.0, "sdlog": 0.4, "power": 0.0},
+         lambda q: 2 * np.exp(0.4 * norm.ppf(q))),
+        ("boxcox", {"median": 2.0, "sdlog": 0.4, "power": -0.7},
+         lambda q: 2 * np.exp(np.expm1(-0.7 * 0.4 * norm.ppf(q)) / -0.7)),
     ],
 )  # fmt: skip
 def test_quantiles(name, args, ref):
@@ -263,6 +284,58 @@ def test_quantiles(name, args, ref):
     jax.config.update("jax_enable_x64", True)
     got = np.asarray(quantile(name, {k: jnp.asarray(v) for k, v in args.items()}, jnp.asarray(z)))
     np.testing.assert_allclose(got, ref(norm.cdf(z)), rtol=1e-9)
+
+
+@pytest.mark.parametrize(
+    "f, shapes",
+    [
+        ("gamma", (0.05, 0.3, 1.0, 2.5, 10.0, 100.0, 1000.0)),
+        ("beta", ((0.3, 0.3), (2.0, 5.0), (0.5, 50.0), (50.0, 0.5), (20.0, 30.0), (500.0, 400.0))),
+        ("student", (0.7, 1.0, 3.0, 30.0, 1000.0)),
+    ],
+)
+def test_special_quantiles_far_into_the_tails(f, shapes):
+    """gamma, beta and Student-t quantiles at scores from -8 to 8, each tail against SciPy's
+    own inverse of that tail (relative 1e-11; absolute for t near 0)."""
+    from tenqsp_fit import special
+
+    jax.config.update("jax_enable_x64", True)
+    z = np.array([-8, -6, -4, -2, -0.5, 0, 0.3, 2, 4, 6, 8.0])
+    for th in shapes:
+        th = th if isinstance(th, tuple) else (th,)
+        d = {"gamma": gamma_d, "beta": beta_d, "student": t_d}[f](*th)
+        ref = np.where(z > 0, d.isf(norm.sf(z)), d.ppf(norm.cdf(z)))
+        got = np.asarray(getattr(special, f"{f}_quantile")(jnp.asarray(z), *th))
+        np.testing.assert_allclose(got, ref, rtol=1e-11, atol=1e-14, err_msg=str(th))
+
+
+@pytest.mark.parametrize(
+    "f, shapes",
+    [("gamma", (2.5,)), ("beta", (2.0, 5.0)), ("student", (4.0,)), ("student", (0.9,))],
+)
+def test_special_quantiles_derivatives(f, shapes):
+    """First and second derivatives by the score and the shapes (the implicit function
+    theorem through Newton's method) against central differences, at z = 0 too (where the
+    Student-t's form changes)."""
+    from tenqsp_fit import special
+
+    jax.config.update("jax_enable_x64", True)
+    q = getattr(special, f"{f}_quantile")
+    h = 1e-5
+    for z in (-3.0, -0.4, 0.0, 1.2, 3.5):
+        x = jnp.array([z, *shapes])
+
+        def g(v):
+            return q(v[0], *v[1:])
+
+        grad = jax.grad(g)(x)
+        hess = jax.hessian(g)(x)
+        E = np.eye(len(x))
+        fd = np.array([(g(x + h * E[i]) - g(x - h * E[i])) / (2 * h) for i in range(len(x))])
+        fd2 = np.stack([(jax.grad(g)(x + h * E[i]) - jax.grad(g)(x - h * E[i])) / (2 * h)
+                        for i in range(len(x))])  # fmt: skip
+        np.testing.assert_allclose(grad, fd, rtol=1e-6, atol=1e-9)
+        np.testing.assert_allclose(hess, fd2, rtol=1e-5, atol=1e-8)
 
 
 def test_method_and_problem_must_agree(tmp_path):

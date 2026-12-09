@@ -92,6 +92,34 @@ def test_b1_population_against_nlme():
 
 @pytest.mark.slow
 @pytest.mark.timeout(1200)
+def test_b1_a_box_cox_power_is_fitted_to_its_profile_minimum():
+    """Box-Cox on ka with the power estimated (the first-order FOCE gradient stopped short
+    of the minimum here; the exact gradient does not): -2LL no higher than with the power
+    held a quarter either side, below the lognormal's, and the doctor's -2LL at power 0."""
+    file = THEOPH / "theoph.csv"
+
+    def fit(power):
+        est = POP.replace("lognormal(median=1.5, sdlog=0.5)",
+                          f"boxcox(median=1.5, sdlog=0.5, power={power})")  # fmt: skip
+        p = tf.Problem.from_text(MODEL + FIT.format(name="theoph_bc", file=file,
+                                                    estimates=est, method="laplace",
+                                                    options="checks=quick"))  # fmt: skip
+        return tf.fit(p)
+
+    r = fit(0.3)
+    assert r.status == "converged"
+    lam = r.estimates["ka.power"]
+    assert 0.5 < lam < 1.0, lam
+    for side in (lam - 0.25, lam + 0.25):
+        assert r.m2ll <= fit(f"fix({side:.6f})").m2ll + 1e-3
+    (shape,) = [f for f in r.doctor().findings if f.check == "shape"]
+    at0 = shape.evidence["-2LL at power 0"]
+    assert at0 > r.m2ll + 1.0  # the lognormal, the rest held; 353.98 when refitted
+    assert any(f.check == "shape not determined" for f in r.doctor().findings)
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(1200)
 def test_b1_each_subject_against_nls(tmp_path):
     data = pd.read_csv(THEOPH / "theoph.csv")
     ref = pd.read_csv(THEOPH / "reference_individual_nls.csv")

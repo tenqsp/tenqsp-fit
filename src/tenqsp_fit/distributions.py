@@ -30,11 +30,14 @@ __all__ = [
     "fix",
     "gamma",
     "beta",
+    "boxcox",
     "logitnormal",
+    "logstudent",
     "lognormal",
     "normal",
     "power",
     "proportional",
+    "student",
     "uniform",
     "weibull",
 ]
@@ -96,20 +99,28 @@ _COMBOS: dict[str, list[tuple[str, ...]]] = {
         ("mean", "cv"),
     ],
     "beta": [("alpha", "beta"), ("mean", "concentration"), ("mean", "var"), ("mean", "sd")],
+    "boxcox": [("median", "sdlog", "power")],
+    "student": [("mean", "sd", "df")],
+    "logstudent": [("median", "sdlog", "df")],
     "uniform": [("lower", "upper")],
 }
-# Usable for a parameter that varies between units in this release (closed-form quantile
-# functions); the others are priors only for now.
-BETWEEN_UNITS = ("normal", "lognormal", "exponential", "logitnormal", "weibull")
+# Usable for a parameter that varies between units
+BETWEEN_UNITS = (
+    "normal", "lognormal", "exponential", "logitnormal", "weibull", "gamma", "beta", "boxcox",
+    "student", "logstudent",
+)  # fmt: skip
 _LATER = {
-    "gamma": "gamma between units arrives in a later release; lognormal is close for most "
-    "data, and gamma(mean, cv=1) is the exponential",
-    "beta": "beta between units arrives in a later release; logitnormal(median, sdlogit) also "
-    "stays in (0, 1)",
     "uniform": "uniform is a prior, not a distribution between units",
 }
-# a spread of 0 means "does not vary" (estimate x ~ normal(mean=0.75, sd=0))
+# Usable as a prior (priors.log_density); the others are distributions between units only
+PRIORS = ("normal", "lognormal", "exponential", "logitnormal", "weibull", "gamma", "beta",
+          "uniform")  # fmt: skip
+# the shape a family adds to its location and spread (estimated, or held with fix())
+SHAPES = {"boxcox": "power", "student": "df", "logstudent": "df"}
+# a spread of 0 means "does not vary" (estimate x ~ normal(mean=0.75, sd=0)), for the families
+# that are normal on some scale and have a one-value form
 SPREADS = ("sd", "var", "cv", "sdlog", "sdlogit")
+SPREAD_ZERO_FAMILIES = ("normal", "lognormal", "logitnormal")
 # the spread between occasions, written after the spread between units with "_occasion"
 # (lognormal(median=0.13, sdlog=0.3, sdlog_occasion=0.1)); normal on the same scale as the
 # spread between units, so for the families that are normal on a transformed scale
@@ -118,10 +129,11 @@ OCCASION_SPREADS = {
     "normal": ("sd", "var"),
     "lognormal": ("sdlog", "cv"),
     "logitnormal": ("sdlogit",),
+    "boxcox": ("sdlog",),
 }
 _POSITIVE = {
     "sd", "var", "cv", "sdlog", "sdlogit", "rate", "shape", "scale", "alpha", "beta",
-    "concentration",
+    "concentration", "df",
 }  # fmt: skip
 
 
@@ -194,8 +206,8 @@ def _occasion_arg(name: str, keys: list, kwargs: dict):
     allowed = OCCASION_SPREADS.get(name)
     if allowed is None:
         raise TypeError(
-            f"{name}: a spread between occasions is for normal, lognormal and logitnormal "
-            f"(normal on their scale); {name} takes none."
+            f"{name}: a spread between occasions is for normal, lognormal, logitnormal and "
+            f"boxcox (normal on their scale); {name} takes none."
         )
     written = [f"{a}{OCCASION}" for a in allowed]
     for k in keys:
@@ -271,11 +283,15 @@ def _formula_text(v, what: str) -> str:
 
 
 def _check(name: str, key: str, v: float) -> None:
-    if name in BETWEEN_UNITS and key in SPREADS and v == 0:
+    if name in SPREAD_ZERO_FAMILIES and key in SPREADS and v == 0:
         return  # does not vary
     if key in _POSITIVE and not v > 0:
         raise ValueError(f"{name}: '{key}' must be > 0 (got {_num(v)}).")
-    if name in ("lognormal", "exponential", "gamma") and key in ("mean", "median") and not v > 0:
+    if (
+        name in ("lognormal", "exponential", "gamma", "boxcox", "logstudent")
+        and key in ("mean", "median")
+        and not v > 0
+    ):
         raise ValueError(f"{name}: '{key}' must be > 0 (got {_num(v)}).")
     if name in ("logitnormal", "beta") and key in ("median", "mean") and not 0 < v < 1:
         raise ValueError(f"{name}: '{key}' must be between 0 and 1 (got {_num(v)}).")
@@ -291,7 +307,18 @@ def make_distribution(name: str, kwargs: dict, *, between_units: bool) -> Distri
         raise ValueError(f"unknown distribution '{name}'.{nearest(name, _COMBOS)}")
     if between_units and name not in BETWEEN_UNITS:
         raise ValueError(_LATER[name] + ".")
+    if not between_units and name not in PRIORS:
+        raise ValueError(not_a_prior(name))
     return _make(name, kwargs, formulas=between_units)
+
+
+def not_a_prior(name: str) -> str:
+    """Why a family is not a prior."""
+    return (
+        f"{name} is a distribution between units, not a prior; priors are "
+        + ", ".join(PRIORS[:-1])
+        + f" and {PRIORS[-1]}."
+    )
 
 
 def normal(**kwargs) -> Distribution:
@@ -325,14 +352,37 @@ def weibull(**kwargs) -> Distribution:
 
 def gamma(**kwargs) -> Distribution:
     """``gamma(shape=, rate=)``, or ``(shape, scale)``, ``(mean, sd)``, ``(mean, var)``,
-    ``(mean, cv)``. A prior for now; between units in a later release."""
-    return _make("gamma", kwargs, formulas=False)
+    ``(mean, cv)``: positive, skewed to the right. ``gamma(mean, cv=1)`` is the exponential;
+    as the CV falls it approaches the normal."""
+    return _make("gamma", kwargs)
 
 
 def beta(**kwargs) -> Distribution:
-    """``beta(alpha=, beta=)``, or ``(mean, concentration)``, ``(mean, var)``, ``(mean, sd)``.
-    A prior for now; between units in a later release."""
-    return _make("beta", kwargs, formulas=False)
+    """``beta(alpha=, beta=)``, or ``(mean, concentration)``, ``(mean, var)``, ``(mean, sd)``:
+    a value in (0, 1). ``concentration`` is alpha + beta (larger: less spread)."""
+    return _make("beta", kwargs)
+
+
+def boxcox(**kwargs) -> Distribution:
+    """``boxcox(median=, sdlog=, power=)``: a lognormal whose log-scale effect is Box-Cox
+    transformed (Petersson et al. 2009, as in NONMEM): ``median * exp(((e^eta)^power - 1) /
+    power)`` with ``eta ~ normal(0, sdlog)``. ``power=0`` is the lognormal; a positive power
+    skews further to the right, a negative one to the left. ``median`` stays the median."""
+    return _make("boxcox", kwargs)
+
+
+def student(**kwargs) -> Distribution:
+    """``student(mean=, sd=, df=)``: a Student-t with ``df`` degrees of freedom, centred at
+    ``mean``, ``sd`` its scale (the SD of the normal it approaches as ``df`` grows; its own
+    SD is ``sd * sqrt(df / (df - 2))``). Heavier tails than the normal: a few units far from
+    the rest pull the population values less."""
+    return _make("student", kwargs)
+
+
+def logstudent(**kwargs) -> Distribution:
+    """``logstudent(median=, sdlog=, df=)``: positive, a Student-t on the log scale (the
+    lognormal with heavier tails); ``sdlog`` is the t's scale on the log scale."""
+    return _make("logstudent", kwargs)
 
 
 def uniform(**kwargs) -> Distribution:
@@ -442,9 +492,10 @@ def power(b, k) -> ErrorModel:
 # ----------------------------------------------------------------------------- normal scores
 def quantile(name: str, args: dict, z, shift=None):
     """A unit's value from its normal score ``z`` (standard normal between units): the
-    distribution's quantile function at Phi(z), in closed form. ``args`` maps each keyword to a
-    value (a JAX array, one per unit or one for all). ``shift``: an occasion's effect, added on
-    the scale where the family is normal (normal, lognormal, logitnormal only)."""
+    distribution's quantile function at Phi(z) (gamma, beta and Student-t: ``special``, with
+    exact derivatives by the score and the shapes). ``args`` maps each keyword to a value (a
+    JAX array, one per unit or one for all). ``shift``: an occasion's effect, added on the
+    scale where the family is normal (normal, lognormal, logitnormal, boxcox only)."""
     import jax.numpy as jnp
     from jax.scipy.special import logit
     from jax.scipy.stats import norm
@@ -474,7 +525,60 @@ def quantile(name: str, args: dict, z, shift=None):
         return 1.0 / (1.0 + jnp.exp(-eta))
     if name == "weibull":
         return a["scale"] * (-norm.logcdf(-z)) ** (1.0 / a["shape"])
+    from . import special
+
+    if name == "gamma":
+        shape, rate = gamma_shape_rate(a)
+        return special.gamma_quantile(z, shape) / rate
+    if name == "beta":
+        al, be = beta_shapes(a)
+        return special.beta_quantile(z, al, be)
+    if name == "boxcox":
+        eta = a["sdlog"] * z + (0.0 if shift is None else shift)
+        return a["median"] * jnp.exp(boxcox_effect(eta, a["power"]))
+    if name == "student":
+        return a["mean"] + a["sd"] * special.student_quantile(z, a["df"])
+    if name == "logstudent":
+        return a["median"] * jnp.exp(a["sdlog"] * special.student_quantile(z, a["df"]))
     raise ValueError(f"{name} between units is not available.")  # pragma: no cover
+
+
+def boxcox_effect(eta, power):
+    """``((e^eta)^power - 1) / power``, ``eta`` at power 0, smooth through 0 (near 0 the
+    series eta + power eta^2/2 + power^2 eta^3/6 keeps the derivatives in the power)."""
+    import jax.numpy as jnp
+
+    small = jnp.abs(power * eta) < 1e-5
+    safe = jnp.where(small, 1.0, power)
+    u = power * eta
+    series = eta * (1.0 + u / 2.0 + u * u / 6.0)
+    return jnp.where(small, series, jnp.expm1(safe * eta) / safe)
+
+
+def gamma_shape_rate(a: dict):
+    """A gamma's shape and rate from any of its keyword pairs (numbers or JAX arrays)."""
+    if "shape" in a:
+        return a["shape"], (a["rate"] if "rate" in a else 1.0 / a["scale"])
+    mean = a["mean"]
+    if "cv" in a:
+        shape = 1.0 / a["cv"] ** 2
+    else:
+        var = a["var"] if "var" in a else a["sd"] ** 2
+        shape = mean**2 / var
+    return shape, shape / mean
+
+
+def beta_shapes(a: dict):
+    """A beta's alpha and beta from any of its keyword pairs (numbers or JAX arrays)."""
+    if "alpha" in a:
+        return a["alpha"], a["beta"]
+    m = a["mean"]
+    if "concentration" in a:
+        c = a["concentration"]
+    else:
+        var = a["var"] if "var" in a else a["sd"] ** 2
+        c = m * (1.0 - m) / var - 1.0
+    return m * c, (1.0 - m) * c
 
 
 def spreads(name: str, args: dict) -> dict:
@@ -499,4 +603,14 @@ def spreads(name: str, args: dict) -> dict:
         return {"sd": sd, "var": sd**2} if sd is not None else {}
     if name == "logitnormal":
         return {"sdlogit": a["sdlogit"], "var": a["sdlogit"] ** 2}
+    if name == "boxcox":
+        return {"sdlog": a["sdlog"], "var": a["sdlog"] ** 2}
+    if name == "gamma":
+        shape, rate = gamma_shape_rate(a)
+        return {"shape": shape, "cv": 1 / math.sqrt(shape), "sd": math.sqrt(shape) / rate}
+    if name == "beta":
+        al, be = beta_shapes(a)
+        c = al + be
+        m = al / c
+        return {"concentration": c, "sd": math.sqrt(m * (1 - m) / (c + 1))}
     return {}
