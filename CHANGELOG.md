@@ -6,6 +6,13 @@ versioning; `0.x` releases may change the API.
 ## [Unreleased]
 
 ### Added
+- **Conditional VPC.** `result.vpc(conditional=True)` simulates the data's own units instead
+  of new ones: each study draws every unit's scores given its data (after laplace, a normal at
+  the conditional mode with the inverse FOCE-I curvature as covariance; after saem, the same at
+  the conditional mean; after nuts, the units' scores of the study's posterior draw), then
+  residual errors. It checks the structural and error models given the units. Labelled in the
+  title; `VPC.conditional`. Checked against the closed-form distribution of the linear model's
+  scores given the data.
 - **More distributions between units: `gamma`, `beta`, `boxcox`, `student` and
   `logstudent`.** `gamma` and `beta` (already priors) now also describe how a parameter
   varies between units, in all their ways of writing (`gamma(mean, cv)`, `beta(mean,

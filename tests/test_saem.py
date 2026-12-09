@@ -76,6 +76,12 @@ def test_the_result_of_saem(tmp_path):
     assert r.exact_m2ll() == (r.m2ll, r.m2ll_se, r.ess)
     with pytest.raises(NotImplementedError, match="refit with method laplace"):
         r.profile("k")
+    # a conditional VPC: each unit's draws centred at its conditional mean from the chains
+    from tenqsp_fit.results import _conditional
+
+    _, Z = _conditional(r, 4000, np.random.default_rng(0))
+    np.testing.assert_allclose(Z.mean(axis=0), r.conditional_means, atol=0.1)
+    assert r.vpc(n=20, seed=1, conditional=True).conditional
 
 
 @pytest.mark.slow

@@ -717,9 +717,10 @@ class Result:
     def vpc(self, *, n: int = 200, seed: int = 0, bins: int | None = None,
             percentiles=(5, 50, 95), interval: float = 0.95, log: bool = False,
             rtol: float | None = None, atol: float | None = None,
-            by: str | None = None):  # fmt: skip
+            by: str | None = None, conditional: bool = False):  # fmt: skip
         """Visual predictive check: the data simulated ``n`` times from the fit with the
-        same design (new units each time); the data's percentiles over time against the
+        same design (new units each time; ``conditional=True``: the data's own units, each
+        with its parameters drawn given its data); the data's percentiles over time against the
         simulated ones' ``interval``. The simulations run at the fit's solver tolerances
         unless ``rtol``/``atol`` say otherwise (a fit's tolerances may be far tighter than a
         VPC needs, and then dominate its time). ``by``: a data column (a dose group): one row
@@ -728,7 +729,8 @@ class Result:
         from .results import vpc
 
         return vpc(self, n=n, seed=seed, bins=bins, percentiles=percentiles,
-                   interval=interval, log=log, rtol=rtol, atol=atol, by=by)  # fmt: skip
+                   interval=interval, log=log, rtol=rtol, atol=atol, by=by,
+                   conditional=conditional)  # fmt: skip
 
     def profile(self, name: str, *, points: int | None = None, step: float | None = None,
                 level: float = 0.95, scan: bool | None = None, scan_range=None,

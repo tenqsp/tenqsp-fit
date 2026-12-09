@@ -482,6 +482,17 @@ def test_to_arviz_with_units(tmp_path):
     z = dt["posterior"]["z(A)"]
     assert z.dims == ("chain", "draw", "unit") and list(z.unit.values) == list(r.objective.units)
     np.testing.assert_allclose(np.median(z.values.reshape(-1, z.shape[2]), axis=0), r.modes[:, 0])
+    # a conditional VPC: each study takes one draw, its quantities and its units' scores
+    from tenqsp_fit.results import _conditional
+
+    X, Z = _conditional(r, 30, np.random.default_rng(2))
+    kept = r.kept_draws.reshape(-1, len(r.names))
+    scores = r.unit_scores.reshape(-1, *r.unit_scores.shape[2:])
+    for x, zs in zip(X, Z, strict=True):
+        j = int(np.flatnonzero((kept == x).all(axis=1))[0])
+        np.testing.assert_array_equal(scores[j], zs)
+    v = r.vpc(n=30, seed=1, conditional=True)
+    assert v.conditional and np.isfinite(v.table["sim p50"]).all()
 
 
 def test_one_chain_has_an_r_hat_of_its_halves():
