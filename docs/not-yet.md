@@ -12,7 +12,6 @@ something else.
 | a written likelihood that reads data columns (a BLQ flag, a limit, a weight), so it cannot hold the censored part | an error model with `censor` for censored measurements |
 | a written likelihood (`likelihood` lines) with parameters that vary between units | an error model; a written likelihood works with [`optimize`](methods/optimize.md), and with [`nuts`](methods/nuts.md) when no parameter varies between units |
 | a profile likelihood after `nuts` | not needed: the posterior gives each quantity's interval |
-| the centred parameterisation under `nuts` | the non-centred one, always (each varying parameter from a standard-normal score) |
 | rebuilding TenQSP's derivative function when a run needs more room than its record has, and retrying | such a run counts as a failed run (the doctor counts them, with their causes); start values nearer the estimates help |
 | centring and scaling each quantity to order one before optimizing or sampling | quantities are estimated on the log or logit scale; `nuts` adapts its step to the curvature at the start |
 

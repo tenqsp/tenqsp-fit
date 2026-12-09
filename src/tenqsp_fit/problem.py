@@ -46,11 +46,14 @@ METHODS = {
     "optimize": ("one set of parameters: least squares or maximum likelihood", ()),
     "laplace": ("population, FOCE-I", ()),
     "saem": ("population, SAEM", ("explore", "smooth", "replicates", "chains", "samples")),
-    "nuts": ("Bayesian, NUTS sampling", ("chains", "warmup", "samples", "target_accept")),
+    "nuts": (
+        "Bayesian, NUTS sampling",
+        ("chains", "warmup", "samples", "target_accept", "centred"),
+    ),
 }
 # a method's options with their defaults (printed in the summary)
 METHOD_DEFAULTS = {
-    "nuts": {"chains": 4, "warmup": 1000, "samples": 1000, "target_accept": 0.9},
+    "nuts": {"chains": 4, "warmup": 1000, "samples": 1000, "target_accept": 0.9, "centred": False},
     "saem": {"explore": 150, "smooth": 100, "replicates": 3, "samples": 1000},
 }
 CONSTANTS = {"e": "exp(1)"}  # names users may expect (TenQSP knows pi, not e)
@@ -58,6 +61,25 @@ CONSTANTS = {"e": "exp(1)"}  # names users may expect (TenQSP knows pi, not e)
 OPTIONS = {"rtol": 1e-6, "atol": None, "starts": 1, "seed": 0, "maxiter": None, "progress": None,
            "checks": "full", "timeout": None, "cache": "on", "backend": "auto",
            "se": "hessian"}  # fmt: skip
+
+
+def _centred_option(v):
+    """``method nuts centred=``: False, ``"all"``, or the names joined by commas (as the
+    text writes them)."""
+    if v is True or (isinstance(v, str) and v.strip().lower() in ("all", "true")):
+        return "all"
+    if v is False or (isinstance(v, str) and v.strip().lower() in ("false", "none", "")):
+        return False
+    names = [n.strip() for n in v.split(",")] if isinstance(v, str) else v
+    if (
+        not isinstance(names, (list, tuple))
+        or not names
+        or not all(isinstance(n, str) and _NAME.fullmatch(n) for n in names)
+    ):
+        raise ValueError(f"method nuts: centred is True, 'all', or the names of parameters that "
+                         f"vary between units (centred=['CL', 'V']; in text centred=CL,V), "
+                         f"got {v!r}.")  # fmt: skip
+    return ",".join(dict.fromkeys(names))
 
 
 class _Text(str):
@@ -1020,7 +1042,9 @@ class Problem:
         sampling; options ``explore``, ``smooth``, ``replicates``, ``chains``, ``samples``:
         see docs/methods/saem.md), ``"nuts"`` (Bayesian; options ``chains``, ``samples``,
         ``warmup``, ``target_accept``: the acceptance rate warmup tunes the step size to, 0.9 by
-        default; higher means smaller steps, slower and with fewer divergences)."""
+        default; higher means smaller steps, slower and with fewer divergences; ``centred``:
+        the varying parameters sampled as each unit's value rather than its normal score,
+        ``True`` or ``"all"`` for every one, or a list of names; ``False`` by default)."""
         if name not in METHODS:
             raise ValueError(
                 f"unknown method '{name}'.{nearest(name, METHODS)} Methods: {', '.join(METHODS)}."
@@ -1030,6 +1054,9 @@ class Problem:
             if k not in allowed:
                 more = f" Its options: {', '.join(allowed)}." if allowed else ""
                 raise TypeError(f"method {name}: unknown option '{k}'.{nearest(k, allowed)}{more}")
+            if k == "centred":
+                options[k] = _centred_option(v)
+                continue
             if k == "target_accept":
                 if not (isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < 1):
                     raise ValueError(f"method {name}: target_accept is a number between 0 and 1 "
@@ -1038,6 +1065,8 @@ class Problem:
                 raise ValueError(f"method {name}: {k} must be a positive whole number, got {v!r}.")
         if self._method is not None:
             raise ValueError(f"the method is given twice ({self._method.name} and {name}).")
+        if options.get("centred", None) is False:
+            del options["centred"]  # the default, not written
         self._method = _Method(name, dict(options))
 
     def options(self, **options) -> None:

@@ -506,3 +506,106 @@ def test_one_chain_has_an_r_hat_of_its_halves():
     arr["energy"] = rng.normal(size=(1, n))
     rows, _ = _diagnostics(X, arr, 0)
     assert rows[0]["rhat"] < 1.01 and rows[1]["rhat"] > 1.1
+
+
+def _posterior(tmp_path, centred, correlate=False, estimate=None):
+    from tenqsp_fit.laplace import Laplace
+    from tenqsp_fit.nuts import Posterior
+
+    p = lin_problem(tmp_path, correlate=correlate, estimate=estimate)
+    p._method = None
+    p.method("nuts", centred=centred)
+    lap = Laplace(p)
+    return Posterior(p, lap, lap._cond), lap
+
+
+@pytest.mark.parametrize(("correlate", "centred"), [(False, "A"), (True, "all"), (False, True)])
+def test_the_centred_potential_is_the_same_posterior(tmp_path, correlate, centred):
+    """Centred, the potential is the non-centred one in other coordinates: they differ by
+    exactly the log Jacobian of the change, sum log scale + n/2 log det R (of the centred
+    block), at any quantities and scores; the scores come back unchanged."""
+    nc, lap = _posterior(tmp_path, False, correlate)
+    ce, _ = _posterior(tmp_path, centred, correlate)
+    assert ce.centred == ([0] if centred == "A" else [0, 1])
+    rng = np.random.default_rng(1)
+    names = list(lap.names)
+    for _ in range(3):
+        x = np.asarray(lap.x0, float) * np.exp(0.1 * rng.normal(size=len(names)))
+        if correlate:
+            x[[i for i, n in enumerate(names) if n.startswith("corr")]] = 0.3
+        Z = rng.normal(size=(nc.n, nc.q))
+        fn, fc = jnp.asarray(nc.flat(x, Z)), jnp.asarray(ce.flat(x, Z))
+        _, scale = ce.location_scale(jnp.asarray(x))
+        Rc = np.asarray(lap._R(jnp.asarray(x)))[np.ix_(ce.centred, ce.centred)]
+        jac = float(jnp.sum(jnp.log(jnp.abs(scale)))) + 0.5 * nc.n * np.linalg.slogdet(Rc)[1]
+        assert float(ce.potential(fc)) - float(nc.potential(fn)) == pytest.approx(jac, abs=1e-9)
+        back = np.asarray(ce.scores(jnp.asarray(x), ce.split(fc)[1]))
+        np.testing.assert_allclose(back, Z, atol=1e-12)
+
+
+def test_centred_on_the_log_scale(tmp_path):
+    """A lognormal parameter is centred on the log scale: location log median, scale sdlog."""
+    ce, lap = _posterior(tmp_path, "A", estimate=(
+        "estimate A ~ lognormal(median=8, sdlog=0.3)\nestimate B ~ normal(mean=0.5, sd=1)\n"
+        "estimate k = 0.2\n"))  # fmt: skip
+    x = np.asarray(lap.x0, float)
+    loc, scale = ce.location_scale(jnp.asarray(x))
+    e = dict(zip(lap.names, x, strict=True))
+    np.testing.assert_allclose(np.asarray(loc), np.log(e["A.median"]), rtol=1e-12)
+    np.testing.assert_allclose(np.asarray(scale), e["A.sdlog"], rtol=1e-12)
+
+
+def test_centred_option(tmp_path):
+    """Read from text and Python alike, written back as text; what cannot be centred is
+    refused with the reason."""
+    from tenqsp_fit.errors import ProblemError
+
+    p = lin_problem(tmp_path)
+    p._method = None
+    p.method("nuts", centred=["A", "B"], chains=2)
+    assert p._method.options["centred"] == "A,B"
+    assert "method nuts centred=A,B chains=2" in p.to_text(model=False)
+    q = tf.Problem.from_text(p.to_text(model=False), model=p.model)
+    assert q._method.options == {"centred": "A,B", "chains": 2}
+    for v, want in ((True, "all"), ("all", "all"), (False, None)):
+        p._method = None
+        p.method("nuts", centred=v)
+        assert p._method.options.get("centred") == want
+    with pytest.raises(ValueError, match="centred is True, 'all', or the names"):
+        p._method = None
+        p.method("nuts", centred=3)
+    # A and B are correlated: both or neither
+    with pytest.raises(ProblemError, match="correlate A, B: centred= takes all of them"):
+        _posterior(tmp_path, "A", correlate=True)
+    with pytest.raises(ProblemError, match="k does not vary between units"):
+        _posterior(tmp_path, "A,k")
+    with pytest.raises(ProblemError, match="cannot be sampled centred"):
+        _posterior(tmp_path, "A", estimate=(
+            "estimate A ~ gamma(mean=8, cv=0.2)\nestimate B ~ normal(mean=0.5, sd=1)\n"
+            "estimate k = 0.2\n"))  # fmt: skip
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(1800)
+def test_centred_nuts_samples_the_same_posterior_in_fewer_steps(tmp_path):
+    """On the linear model (every unit well determined: shrinkage near 0) centred sampling
+    gives the posterior of the non-centred run in fewer steps per draw; the doctor suggests
+    it after the non-centred run."""
+    out = {}
+    for c in (False, "all"):
+        p = lin_problem(tmp_path, correlate=False, options="seed=1 checks=quick")
+        p._method = None
+        p.method("nuts", chains=4, warmup=500, samples=1000, centred=c)
+        out[c] = tf.fit(p)
+    nc, ce = out[False], out["all"]
+    assert ce.posterior.centred == [0, 1]
+    assert ce.sample_stats["n_steps"].mean() < 0.5 * nc.sample_stats["n_steps"].mean()
+    a, b = nc.table().set_index("quantity"), ce.table().set_index("quantity")
+    for k in a.index:
+        assert abs(a.loc[k, "median"] - b.loc[k, "median"]) < 0.3 * b.loc[k, "SD"], k
+        assert abs(a.loc[k, "SD"] / b.loc[k, "SD"] - 1) < 0.35, k
+    hint = [f for f in nc.doctor().findings if f.check == "centring"]
+    assert hint and hint[0].remedy == "method nuts centred=A,B"
+    assert not [f for f in ce.doctor().findings if f.check == "centring"]
+    # each unit's scores as without centring
+    assert ce.unit_scores.shape == nc.unit_scores.shape

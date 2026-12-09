@@ -6,6 +6,15 @@ versioning; `0.x` releases may change the API.
 ## [Unreleased]
 
 ### Added
+- **Centred sampling under NUTS.** `method nuts centred=CL,V` (`p.method("nuts",
+  centred=["CL", "V"])`, or `centred=all`) samples those varying parameters as each unit's
+  value on the scale where its family is normal, with the population distribution as its
+  prior, instead of its normal score. Better when the data determine each unit well (low
+  shrinkage); the non-centred default stays better when they do not. Normal, lognormal and
+  logitnormal; a `correlate` block all centred or none; effects between occasions stay
+  non-centred. After a NUTS run the doctor notes parameters with shrinkage below 20 % (for
+  `centred=`) and centred ones above 30 %. Checked: the centred potential equals the
+  non-centred one plus the log Jacobian of the change, to rounding.
 - **Conditional VPC.** `result.vpc(conditional=True)` simulates the data's own units instead
   of new ones: each study draws every unit's scores given its data (after laplace, a normal at
   the conditional mode with the inverse FOCE-I curvature as covariance; after saem, the same at
