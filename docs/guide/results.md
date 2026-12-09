@@ -408,6 +408,9 @@ pred.table
 | `name` | keeps the prediction in the passport |
 | `seed` | the random draws: the same seed, the same prediction |
 
+Before the fit, `tf.prior_predictive(problem, regimen=..., times=...)` makes the same
+prediction from the priors (see [the prior predictive check](python.md#a-prior-prediction-for-a-regimen)).
+
 The median and its 2.5–97.5 % interval are the typical unit's. After `optimize` and `laplace`
 the interval comes from draws of the estimates from their standard errors and correlations and
 is labelled approximate; after `nuts` it comes from the posterior draws. `pred.plot()` draws it

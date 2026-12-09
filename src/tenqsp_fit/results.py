@@ -583,24 +583,80 @@ def _plain(x):
 
 
 def prior_predictive(problem, *, n: int = 200, seed: int = 0, bins: int | None = None,
-                     percentiles=(5, 50, 95), interval: float = 0.95,
-                     log: bool = False, by: str | None = None) -> VPC:  # fmt: skip
-    """The prior predictive check (before fitting: what data do the priors expect?):
-    ``n`` studies simulated with the data's doses, times and limits, each with its
-    quantities drawn from the priors (written, or by default as under ``method nuts``), new
-    units from their distributions, and residual errors. The data's percentiles over the
-    simulated ones' bands, as a VPC. Returns a ``VPC`` with ``.draws``, the quantities
-    drawn (and whether the model ran with them; a study that did not run is left out of the
-    bands and counted in ``.failed``). ``by``: a row of panels per value of a data column,
-    as for ``result.vpc``."""
+                     percentiles=(5, 50, 95), interval: float = 0.95, log: bool = False,
+                     by: str | None = None, regimen=None, times=None, outputs=None,
+                     covariates=None, between_units: bool = False,
+                     name: str | None = None):  # fmt: skip
+    """What the priors expect, before fitting. Each of ``n`` sets of quantities is drawn from
+    the priors (written, or by default as under ``method nuts``).
+
+    Without ``times``, the prior predictive check: ``n`` studies simulated with the data's
+    doses, times and limits, new units from their distributions, and residual errors; the
+    data's percentiles over the simulated ones' bands, as a VPC. Returns a ``VPC`` with
+    ``.draws``, the quantities drawn (and whether the model ran with them; a study that did
+    not run is left out of the bands and counted in ``.failed``). ``by``: a row of panels per
+    value of a data column, as for ``result.vpc``.
+
+    With ``times``, a prediction from the priors, as ``result.predict`` makes one from a fit:
+    the model's outputs at ``times`` under ``regimen`` (a TenQSP regimen; None: the model's own
+    doses) for the typical unit, the median and 95 % interval over the draws, labelled prior.
+    ``outputs``, ``covariates`` and ``between_units`` as for ``result.predict``; ``name`` keeps
+    the prediction in ``problem.prior_predictions``, and a fit of the problem lists it in its
+    passport. Returns a ``Prediction`` (``.table``, ``.plot()``, ``.draws``)."""
+    from .predict import PRIOR, _arguments, _run
+
+    if times is None:
+        for key, value in (("regimen", regimen), ("outputs", outputs),
+                           ("covariates", covariates), ("name", name)):  # fmt: skip
+            if value is not None:
+                raise ValueError(f"prior_predictive: {key}= is for a prediction at times you "
+                                 "choose; give times= as well (without times, the check "
+                                 "against the data).")  # fmt: skip
+        if between_units:
+            raise ValueError("prior_predictive: between_units= is for a prediction at times "
+                             "you choose; give times= as well (the check against the data "
+                             "always draws new units).")  # fmt: skip
+    if name is not None and (not isinstance(name, str) or not name.strip()):
+        raise ValueError(f"prior_predictive: name is a text, got {name!r}.")
+    problem.check()
+    if times is None:
+        by = _by_column(problem, by)
+    objective, xs, rng = _prior_draws(problem, n, seed)
+    names = list(objective.names)
+    if times is not None:
+        times, outputs, covariates = _arguments(problem, objective, "prior_predictive",
+                                                "problem", regimen=regimen, times=times,
+                                                outputs=outputs, n=n, seed=seed,
+                                                covariates=covariates,
+                                                between_units=between_units)  # fmt: skip
+        pr = _run(problem, objective, xs, PRIOR, rng, regimen=regimen, times=times,
+                  outputs=outputs, covariates=covariates, between_units=between_units,
+                  name=name, who="prior_predictive")  # fmt: skip
+        pr.draws = pd.DataFrame(xs, columns=names)
+        if name is not None:
+            problem.prior_predictions[name] = pr
+        return pr
+    vp = simulate_vpc(problem.name, objective, xs, rng, bins=bins, percentiles=percentiles,
+                      interval=interval, log=log, by=by,
+                      title=f"prior predictive check, {n} studies from the priors")  # fmt: skip
+    vp.draws = pd.DataFrame(xs, columns=names)
+    vp.draws["ran"] = vp.ran  # False: the model did not run with these values
+    return vp
+
+
+def _prior_draws(problem, n, seed):
+    """The problem's objective, ``n`` sets of its quantities drawn from the priors (one row
+    each), and the random generator after the draws."""
     from .errors import ProblemError
     from .laplace import Laplace
     from .likelihood import Objective
     from .optimize import scales
     from .priors import lkj_draw, priors
 
-    problem.check()
-    by = _by_column(problem, by)
+    if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+        raise ValueError(f"prior_predictive: n is a positive whole number, got {n!r}.")
+    if isinstance(seed, bool) or not isinstance(seed, int | np.integer):
+        raise TypeError(f"prior_predictive: seed is a whole number, got {seed!r}.")
     objective = Laplace(problem) if problem._varying() else Objective(problem)
     names = list(objective.names)
     x0 = np.asarray(objective.x0, float)
@@ -618,12 +674,7 @@ def prior_predictive(problem, *, n: int = 200, seed: int = 0, bins: int | None =
         for i, a in enumerate(c.names):
             for j in range(i + 1, len(c.names)):
                 xs[:, index[f"corr({a},{c.names[j]})"]] = R[:, i, j]
-    vp = simulate_vpc(problem.name, objective, xs, rng, bins=bins, percentiles=percentiles,
-                      interval=interval, log=log, by=by,
-                      title=f"prior predictive check, {n} studies from the priors")  # fmt: skip
-    vp.draws = pd.DataFrame(xs, columns=names)
-    vp.draws["ran"] = vp.ran  # False: the model did not run with these values
-    return vp
+    return objective, xs, rng
 
 
 def _plot_vpc(name, table, cond, ptiles, interval, log, title, fig=None, strata=None):

@@ -216,3 +216,34 @@ print(v.draws.head(3))
 `.draws` are the quantities drawn, with `ran` False where the model did not run with them;
 such studies are left out of the bands and counted in `.failed`. `.figure` is the plot and
 `.table` the numbers.
+
+### A prior prediction for a regimen
+
+With `times=`, `tf.prior_predictive` predicts instead of checking: the model's outputs at
+those times, under a regimen you choose, for each set of quantities drawn from the priors. No
+data are simulated, and the data's own doses and times are not used. It is
+[`result.predict`](results.md#predictions-for-a-new-regimen) before the fit, with the same
+arguments (`regimen`, `times`, `outputs`, `covariates`, `between_units`, `n`, `seed`, `name`),
+and returns the same `Prediction`, labelled `prior`:
+
+```python
+import numpy as np
+
+v = tf.prior_predictive(p, regimen=tq.bolus("A", 1.0, times=[12]),
+                        times=np.linspace(0, 24, 49), n=200, name="a second dose at 12")
+print(v)
+print(v.table.iloc[6::24].round(4))
+```
+
+```text
+<Prediction a second dose at 12: amount from 0 to 24 (bolus 1 into A at t = 12); prior, 200 draws>
+    time  output  median  2.5 %  97.5 %
+6    3.0  amount  0.3711    0.0  0.9819
+30  15.0  amount  0.3781    0.0  1.8948
+```
+
+The curves are the typical unit's, without residual error; `between_units=True` adds a new
+unit's 90 % range. `v.draws` are the quantities drawn and `v.plot()` the figure. `name` keeps
+the prediction in `p.prior_predictions`, and a fit of `p` lists it in its passport under
+"Prior predictions", next to the predictions named after the fit: what was expected before
+the data, and what was found with them.

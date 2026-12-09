@@ -9,7 +9,8 @@ what they do not, with every default, the checks and how the run can be repeated
 Sections, in order: (1) the run; (2) each quantity: estimate, uncertainty, how
 well it is determined, its profile's shape when one was computed, its prior and, for NUTS,
 how much the data narrowed it; (3) ridges and the condition number; (4) the
-doctor's findings; (5) the numerical checks; (6) named predictions
+doctor's findings; (5) the numerical checks; (6) named predictions, and the named prior
+predictions of the problem when there are any;
 (7) TenQSP's own reports: ``validate()``, ``diagnostics()`` at the estimate with how
 well the ledger closed, and ``explain()`` with its numerical safeguards.
 """
@@ -189,6 +190,11 @@ def passport(result) -> Passport:
         "none (result.predict(..., name=) adds one)"]  # fmt: skip
     sections.append(("Named predictions", lines))
     data["predictions"] = {name: pr.summary() for name, pr in preds.items()}
+    prior = getattr(result.problem, "prior_predictions", {}) or {}
+    if prior:
+        sections.append(("Prior predictions",
+                         [f"{name}: {pr.summary()}" for name, pr in prior.items()]))  # fmt: skip
+    data["prior_predictions"] = {name: pr.summary() for name, pr in prior.items()}
 
     # 7. TenQSP's reports
     lines, tq_data = _tenqsp_reports(result)
