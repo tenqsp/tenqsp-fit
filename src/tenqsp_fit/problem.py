@@ -25,6 +25,7 @@ from .distributions import (
     _LATER,
     BETWEEN_UNITS,
     ERROR_FORMS,
+    PRIORS,
     SPREADS,
     Distribution,
     ErrorModel,
@@ -32,6 +33,7 @@ from .distributions import (
     _as_float,
     _formula_text,
     _num,
+    not_a_prior,
     occasion_arg,
 )
 from .errors import ProblemError, nearest
@@ -1000,6 +1002,8 @@ class Problem:
             )
         if not isinstance(dist, Distribution):
             raise TypeError(f"prior {name}: give a distribution, e.g. tf.normal(mean=0, sd=1).")
+        if dist.name not in PRIORS:
+            raise ValueError(f"prior {name}: {not_a_prior(dist.name)}")
         for _, v in dist.args:
             if isinstance(v, str):
                 raise ValueError(f"prior {name}: the arguments of a prior are numbers.")
@@ -1477,7 +1481,7 @@ class Problem:
 
     def _starts(self) -> tuple[list[str], np.ndarray, list[tuple[float, float]]]:
         """The estimated quantities, their starts and bounds ((-inf, inf) when none is given;
-        a logitnormal's median is in (0, 1), a correlation in (-1, 1))."""
+        a logitnormal's median and a beta's mean are in (0, 1), a correlation in (-1, 1))."""
         names = self.estimated()
         start, bounds = {}, {}
         for d in self._params:
@@ -1488,7 +1492,7 @@ class Problem:
                 for k, v in d.dist.args:
                     if isinstance(v, float):
                         start[f"{d.name}.{k}"] = v
-                        if d.dist.name == "logitnormal" and k == "median":
+                        if (d.dist.name, k) in (("logitnormal", "median"), ("beta", "mean")):
                             bounds[f"{d.name}.{k}"] = (0.0, 1.0)
         for c in self._correlations:
             for i, a in enumerate(c.names):
@@ -1512,7 +1516,10 @@ class Problem:
                 kinds[d.name] = d.kind
             elif isinstance(d, _Estimate) and d.dist is not None:
                 for k, _ in d.dist.args:
-                    if (d.dist.name, k) in (("normal", "mean"), ("lognormal", "meanlog")):
+                    if (d.dist.name, k) in (
+                        ("normal", "mean"), ("lognormal", "meanlog"), ("student", "mean"),
+                        ("boxcox", "power"),
+                    ):  # fmt: skip
                         kinds[f"{d.name}.{k}"] = "as is"
         return [kinds.get(n) for n in names]
 

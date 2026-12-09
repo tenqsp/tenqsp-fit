@@ -139,8 +139,8 @@ the outer fit), `rtol`, `atol`, `timeout`, `progress`, `checks`.
   [`nuts`](nuts.md) does not approximate.
 - A written likelihood (`likelihood` lines) cannot be combined with parameters that vary
   between units yet; use an error model.
-- See [not yet](../not-yet.md) for what the population model does not have yet (gamma and
-  beta distributions between units, mixture models).
+- See [not yet](../not-yet.md) for what the population model does not have yet (mixture
+  models, ...).
 
 ## References
 

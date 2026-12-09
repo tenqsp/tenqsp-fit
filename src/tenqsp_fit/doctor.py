@@ -64,6 +64,9 @@ WEAK_RSE = 50.0  # others: RSE % above this
 PARTNER = 0.9  # |correlation| that names a partner
 OPTIMA_GAP = 0.1  # -2LL apart: different optima
 LOW_ESS = 50  # importance sampling: a unit with fewer effective draws is uncertain
+DF_NORMAL = 100.0  # a Student-t's df interval past this: the data do not ask for heavy tails
+DF_ABOUT_NORMAL = 1000.0  # the df that stands for the normal limit (within 0.1 %)
+SHAPE_SHORT = 0.01  # -2LL lower at the simpler shape by more than this: stopped short
 SPREAD_ZERO = 0.01  # a spread (sd, sdlog, cv, sdlogit) below this; a var below its square
 SHRINKAGE = 0.30
 FEW_OCCASIONS = 10  # units with two occasions or more, below which a spread between them is weak
@@ -151,6 +154,7 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
         out += _convergence(result)
         out += _contraction(result)
         out += _weak_posterior(result)
+        out += _shapes(result)
     else:
         out += _converged(result)
         out += _determination(result)
@@ -158,6 +162,7 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
         out += _exact(result)
         out += _bounds(result)
         out += _spreads(result)
+        out += _shapes(result)
         out += _occasions(result)
         out += _shrinkage(result)
         out += _failed(result)
@@ -573,6 +578,86 @@ def _spreads(result) -> list[Finding]:
                     f"consider a spread of 0 ({key}=0: {vname} the same in every unit).",
                 ))  # fmt: skip
     return out
+
+
+def _shapes(result) -> list[Finding]:
+    """A shape estimated with a distribution between units (a Box-Cox power, a Student-t's
+    degrees of freedom): whether the data determine it (its 95 % interval against the
+    simpler family it contains: power 0, the lognormal; many degrees of freedom, the normal
+    or lognormal) and, after method laplace, -2LL with the shape at that simpler value and
+    the other estimates held: at most what estimating the shape gained (below the fit's
+    -2LL: the fit stopped short)."""
+    from .distributions import SHAPES
+
+    obj = getattr(result, "objective", None)
+    varying = getattr(obj, "varying", ()) or ()
+    names = list(getattr(result, "names", ()))
+    if not varying or not names:
+        return []
+    try:
+        table = result.table().set_index("quantity")
+    except Exception:  # no table (a failed fit)
+        return []
+    out = []
+    for vname, dist in varying:
+        key = SHAPES.get(dist.name)
+        name = f"{vname}.{key}"
+        if key is None or name not in names or name not in table.index:
+            continue
+        v = result.estimates[name]
+        lo, hi = float(table.at[name, "CI 2.5 %"]), float(table.at[name, "CI 97.5 %"])
+        simple = 0.0 if key == "power" else DF_ABOUT_NORMAL
+        family = "the lognormal" if dist.name != "student" else "the normal"
+        undetermined = (
+            (lo <= 0.0 <= hi) if key == "power" else (not math.isfinite(hi) or hi > DF_NORMAL)
+        )
+        if undetermined:
+            what = "covers 0" if key == "power" else f"reaches past {DF_NORMAL:g}"
+            out.append(Finding(
+                "shape not determined", "note",
+                f"{name} is {v:.3g} (95 % interval {lo:.3g} to {hi:.3g}), which {what}: the "
+                f"data do not tell {vname}'s distribution from {family}.",
+                f"{family} is the simpler model ({key}=fix({simple:g}), or the family "
+                "itself).",
+            ))  # fmt: skip
+        gained = _shape_gain(result, names.index(name), simple)
+        if gained is None:
+            continue
+        ev = {"-2LL": float(result.m2ll), f"-2LL at {key} {simple:g}": gained + result.m2ll}
+        if gained < -SHAPE_SHORT:
+            out.append(Finding(
+                "shape: stopped short", "warning",
+                f"-2LL with {name} at {simple:g} (the other estimates held) is "
+                f"{-gained:.3g} below the fit's: the fit stopped short of the simpler model.",
+                f"refit with {key}=fix({simple:g}), and compare.", ev,
+            ))  # fmt: skip
+        else:
+            out.append(Finding(
+                "shape", "note",
+                f"-2LL with {name} at {simple:g} ({family}; the other estimates held) is "
+                f"{gained:.3g} above the fit's: estimating {key} gains at most that much.",
+                evidence=ev,
+            ))  # fmt: skip
+    return out
+
+
+def _shape_gain(result, i: int, simple: float) -> float | None:
+    """-2LL with estimate ``i`` at ``simple`` (the others held) minus the fit's, after method
+    laplace (its one compiled function, from the fit's modes); None otherwise."""
+    from .laplace import Laplace
+    from .optimize import to_u
+
+    obj = result.objective
+    if not isinstance(obj, Laplace) or getattr(result, "modes", None) is None:
+        return None
+    x = np.array(result.x, dtype=float)
+    x[i] = simple
+    try:
+        v = float(obj.evaluate(jnp.asarray(to_u(x, result.scales)), result.modes,
+                               gradient=False)[0])  # fmt: skip
+    except Exception:  # a failed run: no comparison
+        return None
+    return v - float(result.m2ll) if math.isfinite(v) else None
 
 
 def _occasions(result) -> list[Finding]:
