@@ -43,7 +43,6 @@ something else.
 | CWRES, NPDE | IWRES and the VPC (`result.vpc()`) |
 | a prediction-corrected or stratified VPC | the VPC over time |
 | a VPC of a link with a written likelihood | — |
-| a conditional VPC (each unit's own parameters) | `result.plot_individual()` |
 | the prior predictive of named predictions | `tf.prior_predictive(problem)` simulates the observables |
 | ArviZ data after `optimize` and `laplace` | `result.table()`, `result.cov`, `result.corr`; `result.to_arviz()` after `nuts` |
 | the expected standard errors of a planned design, and comparing designs | simulate the design (`result.predict`, or TenQSP) and fit the simulated data |

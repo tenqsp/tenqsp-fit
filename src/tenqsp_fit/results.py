@@ -304,9 +304,12 @@ class VPC:
     draws: pd.DataFrame | None = None  # the prior predictive check: the quantities drawn
     failed: int = 0  # simulated studies whose model did not run, left out
     ran: np.ndarray | None = None
+    conditional: bool = False  # each unit's own parameters (True) or new units (False)
 
     def __repr__(self) -> str:
-        what = "prior predictive check" if self.draws is not None else "VPC"
+        what = "conditional VPC" if self.conditional else "VPC"
+        if self.draws is not None:
+            what = "prior predictive check"
         more = ", .draws" if self.draws is not None else ""
         left = f" ({self.failed} did not run, left out)" if self.failed else ""
         return (f"<{what}: {self.n} simulations{left}, percentiles {list(self.percentiles)}, "
@@ -328,11 +331,20 @@ def _bins(t: np.ndarray, n_bins: int | None):
 def vpc(result, *, n: int = 200, seed: int = 0, bins: int | None = None,
         percentiles=(5, 50, 95), interval: float = 0.95, log: bool = False,
         rtol: float | None = None, atol: float | None = None, by: str | None = None,
-        fig=None) -> VPC:  # fmt: skip
+        conditional: bool = False, fig=None) -> VPC:  # fmt: skip
     """Simulate the data ``n`` times from the fit (new units each time: scores drawn from
     their distribution and correlation; residual errors from the error model; the same
     doses, times and censoring limits), and compare the percentiles over time. After NUTS,
     each simulated study takes the quantities of a different posterior draw.
+
+    ``conditional=True``: the data's own units, each with its own parameters. Each simulated
+    study draws every unit's scores from their distribution given the unit's data: after
+    laplace, a normal at the unit's conditional mode with the inverse of its FOCE-I
+    curvature as covariance; after saem, the same at the conditional mean from its chains;
+    after NUTS, the unit scores of the study's posterior draw. Holding each unit at its mode
+    (its EBE) would leave out how uncertain its parameters are, and draw too narrow a band
+    for a unit with few measurements. This checks the structural and error models given the
+    units; the default (new units) also checks their distribution.
 
     ``by``: a column of the data (a dose group, a study): one row of panels per value, each
     with its own time bins and percentiles, read from each measurement's row (12 values at
@@ -346,12 +358,19 @@ def vpc(result, *, n: int = 200, seed: int = 0, bins: int | None = None,
     rng = np.random.default_rng(seed)
     tol = _vpc_tol(result.objective, rtol, atol)
     title = "visual predictive check"
+    if not isinstance(conditional, bool):
+        raise ValueError(f"vpc: conditional is True or False, got {conditional!r}.")
+    if conditional:
+        xs, Zs = _conditional(result, n, rng)
+        title = "conditional VPC (each unit's own parameters)"
+    else:
+        xs, Zs = _vpc_xs(result, n, rng), None
     if rtol is not None or atol is not None:
         title += " (solver " + ", ".join(f"{k} {float(v):g}" for k, v in tol.items()) + ")"
-    return simulate_vpc(result.problem.name, result.objective, _vpc_xs(result, n, rng), rng,
-                        bins=bins, percentiles=percentiles, interval=interval, log=log,
-                        title=title, fig=fig, tol=tol,
-                        by=_by_column(result.problem, by))  # fmt: skip
+    by = _by_column(result.problem, by)
+    return simulate_vpc(result.problem.name, result.objective, xs, rng, bins=bins,
+                        percentiles=percentiles, interval=interval, log=log, title=title,
+                        fig=fig, tol=tol, by=by, scores=Zs)  # fmt: skip
 
 
 MAX_STRATA = 12  # the most values a VPC's ``by`` column may have
@@ -394,12 +413,43 @@ def _vpc_xs(result, n, rng):
     return np.tile(np.asarray(result.x, float), (n, 1))
 
 
+def _conditional(result, n, rng):
+    """A conditional VPC's studies: the quantities ``(n, p)`` and every unit's scores
+    ``(n, units, q)``, drawn given each unit's data (see ``vpc``)."""
+    method = getattr(result, "method", None)
+    q = getattr(result.objective, "q", 0)
+    if not q or getattr(result, "modes", None) is None:
+        raise ValueError("vpc(conditional=True) is for parameters that vary between units; "
+                         "here one set of values fits every unit, so result.vpc() already "
+                         "simulates the data's own units.")  # fmt: skip
+    if method == "nuts":
+        X = np.asarray(result.kept_draws, float).reshape(-1, len(result.names))
+        Z = np.asarray(result.unit_scores, float)
+        Z = Z.reshape(-1, *Z.shape[2:])
+        k = rng.integers(0, len(X), n)
+        return X[k], Z[k]
+    if method not in ("laplace", "saem"):
+        raise ValueError(f"vpc(conditional=True) is for methods laplace, saem and nuts, "
+                         f"not {method}.")  # fmt: skip
+    obj = result.objective
+    x = np.asarray(result.x, float)
+    centre = np.asarray(result.conditional_means if method == "saem" else result.modes, float)
+    H = np.asarray(obj.curvature(obj._u(x), np.asarray(result.modes, float)))
+    H = (H + np.swapaxes(H, 1, 2)) / 2
+    w, V = np.linalg.eigh(H)  # a covariance from H^-1; a flat direction kept finite
+    w = np.maximum(w, 1e-8 * np.maximum(w.max(axis=1, keepdims=True), 1.0))
+    L = V / np.sqrt(w)[:, None, :]  # L L' = H^-1, per unit
+    E = rng.standard_normal((n, *centre.shape))
+    return np.tile(x, (n, 1)), centre[None] + np.einsum("uij,nuj->nui", L, E)
+
+
 def simulate_vpc(name, objective, xs, rng, *, bins=None, percentiles=(5, 50, 95),
                  interval=0.95, log=False, title="visual predictive check",
-                 fig=None, tol=None, by=None) -> VPC:  # fmt: skip
+                 fig=None, tol=None, by=None, scores=None) -> VPC:  # fmt: skip
     """The VPC's simulations and plot, one study per row of ``xs`` (the quantities), at the
     solver tolerances ``tol`` (the fit's by default); ``by``: ``(column, value per data
-    row)``, a row of panels per value."""
+    row)``, a row of panels per value. ``scores``: every unit's scores per study ``(n,
+    units, q)``, the data's own units (a conditional VPC); by default new units are drawn."""
     cond = getattr(objective, "_cond", objective)
     tol = cond._tol0 if tol is None else tol
     strata = _strata(cond, by)  # checked before the simulations
@@ -408,11 +458,15 @@ def simulate_vpc(name, objective, xs, rng, *, bins=None, percentiles=(5, 50, 95)
     n = len(xs)
     n_units = len(cond.units)
     q = getattr(objective, "q", 0)
-    E = rng.standard_normal((n, n_units, q))
+    conditional = scores is not None
+    E = np.asarray(scores, float) if conditional else rng.standard_normal((n, n_units, q))
     X = jnp.asarray(xs, dtype=jnp.float64)
 
     def one(x, e):
-        Z = e @ jnp.linalg.cholesky(objective._R(x)).T if q else None
+        if conditional:
+            Z = e
+        else:
+            Z = e @ jnp.linalg.cholesky(objective._R(x)).T if q else None
         return cond._predictions(x, cond._fs(cond._model_params(x, Z), **tol))
 
     batched = jax.jit(jax.vmap(one))
@@ -486,7 +540,8 @@ def simulate_vpc(name, objective, xs, rng, *, bins=None, percentiles=(5, 50, 95)
                 rows.append(row)
     table = pd.DataFrame(rows)
     fig = _plot_vpc(name, table, cond, ptiles, interval, log, title, fig, strata)
-    return VPC(table=table, figure=fig, n=n, percentiles=ptiles, failed=failed, ran=ran)
+    return VPC(table=table, figure=fig, n=n, percentiles=ptiles, failed=failed, ran=ran,
+               conditional=conditional)  # fmt: skip
 
 
 def _strata(cond, by):
