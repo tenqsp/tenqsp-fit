@@ -6,6 +6,15 @@ versioning; `0.x` releases may change the API.
 ## [Unreleased]
 
 ### Added
+- **The likelihood contract.** `problem.likelihood_contract()` declares, for each observed
+  output, its sampling unit (an observation), the dependence it assumes (residuals
+  independent; within a unit through its varying values, and within an occasion), its
+  likelihood (error model, scale, censoring, smooth floor; exact or exact given the units'
+  values; a written likelihood as written) and its effective sample size (measurements used,
+  censored ones counted, in how many units). The passport shows it after "The run", with how
+  the method computes the whole likelihood (exact, Laplace/FOCE-I, stochastic EM with −2LL by
+  importance sampling, or the exact posterior), and `passport.json` holds it under
+  `likelihood`. Recorded, not yet enforced.
 - **Prior predictions for a regimen.** `tf.prior_predictive(problem, regimen=, times=,
   outputs=, covariates=, between_units=, n=, seed=, name=)` predicts before the fit, as
   `result.predict` does after it: the typical unit's outputs at `times` under `regimen`, the
