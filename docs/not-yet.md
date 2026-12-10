@@ -42,7 +42,6 @@ something else.
 | CWRES, NPDE | IWRES and the VPC (`result.vpc()`) |
 | a prediction-corrected or stratified VPC | the VPC over time |
 | a VPC of a link with a written likelihood | — |
-| the prior predictive of named predictions | `tf.prior_predictive(problem)` simulates the observables |
 | ArviZ data after `optimize` and `laplace` | `result.table()`, `result.cov`, `result.corr`; `result.to_arviz()` after `nuts` |
 | the expected standard errors of a planned design, and comparing designs | simulate the design (`result.predict`, or TenQSP) and fit the simulated data |
 | confidence intervals of predictions after `optimize` and `laplace` beyond the standard errors | `result.predict()` gives intervals from the estimates' normal approximation, labelled approximate; after `nuts` they are posterior intervals |

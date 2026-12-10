@@ -6,6 +6,14 @@ versioning; `0.x` releases may change the API.
 ## [Unreleased]
 
 ### Added
+- **Prior predictions for a regimen.** `tf.prior_predictive(problem, regimen=, times=,
+  outputs=, covariates=, between_units=, n=, seed=, name=)` predicts before the fit, as
+  `result.predict` does after it: the typical unit's outputs at `times` under `regimen`, the
+  median and 95 % interval over draws from the priors, labelled `prior` (`.draws` holds the
+  draws). `name=` keeps it in `problem.prior_predictions`, and a fit of the problem lists it in
+  its passport under "Prior predictions". Without `times=`, `tf.prior_predictive` is the
+  prior predictive check against the data, as before. Checked against the closed form run on
+  each draw.
 - **Centred sampling under NUTS.** `method nuts centred=CL,V` (`p.method("nuts",
   centred=["CL", "V"])`, or `centred=all`) samples those varying parameters as each unit's
   value on the scale where its family is normal, with the population distribution as its

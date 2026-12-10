@@ -249,6 +249,7 @@ it as `passport.md` and `passport.json`. Its sections:
 | The doctor's findings | the findings above, other than the numerical ones |
 | Numerical checks | the tolerance and gradient checks, failed runs with their causes, starts redrawn |
 | Named predictions | each `result.predict(..., name=...)` |
+| Prior predictions | each `tf.prior_predictive(problem, times=..., name=...)` made before the fit (only when there are any) |
 | TenQSP's reports | the model's `validate()`, `diagnostics()` of a run at the estimates with how well the ledger closed, and `explain()` with its list of numerical safeguards |
 
 A profile's shape is `closed` (past the cut-off on both sides), or for a side that is not:

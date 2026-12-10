@@ -31,6 +31,7 @@ import pandas as pd
 APPROXIMATE = "approximate (from the standard errors)"
 POSTERIOR = "posterior"
 ESTIMATES = "the estimates only (no standard errors, so no interval)"
+PRIOR = "prior"
 CHUNK = 50  # draws per batched run (memory)
 
 
@@ -38,7 +39,8 @@ CHUNK = 50  # draws per batched run (memory)
 class Prediction:
     """A prediction: ``table`` (time, output, median, 2.5 % and 97.5 %; with
     ``between_units``, also ``new unit 5 %`` and ``new unit 95 %``), ``kind`` (posterior,
-    approximate, or the estimates only), ``plot()``, ``summary()``."""
+    approximate, the estimates only, or prior), ``plot()``, ``summary()``; from
+    ``tf.prior_predictive``, also ``draws``, the quantities drawn from the priors."""
 
     name: str
     kind: str
@@ -48,6 +50,7 @@ class Prediction:
     between_units: bool
     regimen: str
     covariates: dict = dataclasses.field(default_factory=dict)
+    draws: pd.DataFrame | None = None
 
     def summary(self) -> str:
         """One line: what was predicted, and how the interval was made."""
@@ -90,38 +93,15 @@ class Prediction:
 
 def predict(result, *, regimen=None, times, outputs=None, covariates=None, name=None,
             n: int = 200, between_units: bool = False, seed: int = 0) -> Prediction:  # fmt: skip
-    import tenqsp as tq
-
-    from .errors import nearest
-    from .optimize import to_x
-
     problem = result.problem
     obj = result.objective
-    cond = getattr(obj, "_cond", obj)
-    model = getattr(cond, "_model", problem.model)  # with occasions: the rewritten model
-    times = np.asarray(times, float)
-    if times.ndim != 1 or times.size == 0 or np.any(np.diff(times) <= 0):
-        raise ValueError("predict: times are one increasing list of times.")
-    if not isinstance(n, int) or n < 1:
-        raise ValueError(f"predict: n is a positive whole number, got {n!r}.")
-    if isinstance(seed, bool) or not isinstance(seed, int | np.integer):
-        raise TypeError(f"predict: seed is a whole number, got {seed!r}.")
-    if regimen is not None and not isinstance(regimen, tq.Regimen):
-        raise TypeError("predict: regimen is a TenQSP regimen (tq.bolus(...), "
-                        f"tq.infusion(...)), got {type(regimen).__name__}.")  # fmt: skip
-    known = list(problem._m.observables)
-    outputs = list(problem._outputs()) if outputs is None else list(outputs)
-    for o in outputs:
-        if o not in known:
-            raise ValueError(f"predict: '{o}' is not an observable of the model.{nearest(o, known)}"
-                             f" Observables: {', '.join(known)}.")  # fmt: skip
-    covariates = _covariates(problem, covariates)
-    q = getattr(obj, "q", 0)
-    if between_units and not q:
-        raise ValueError("predict: between_units=True needs parameters that vary between units "
-                         "(method laplace, or nuts on such a problem).")  # fmt: skip
-
+    times, outputs, covariates = _arguments(problem, obj, "predict", "fit", regimen=regimen,
+                                            times=times, outputs=outputs, n=n, seed=seed,
+                                            covariates=covariates,
+                                            between_units=between_units)  # fmt: skip
     # ---- the draws of the quantities
+    from .optimize import to_x
+
     rng = np.random.default_rng(seed)
     draws = getattr(result, "draws", None)
     if draws is not None and len(draws):
@@ -141,6 +121,54 @@ def predict(result, *, regimen=None, times, outputs=None, covariates=None, name=
             U[0] = u0  # the first draw is the estimates themselves
             X = np.asarray(jax.vmap(lambda u: to_x(u, sc))(jnp.asarray(U)))
             kind = APPROXIMATE
+    pr = _run(problem, obj, X, kind, rng, regimen=regimen, times=times, outputs=outputs,
+              covariates=covariates, between_units=between_units, name=name,
+              who="predict")  # fmt: skip
+    if name is not None:
+        result.__dict__.setdefault("_predictions", {})[name] = pr
+    return pr
+
+
+def _arguments(problem, obj, who, whose, *, regimen, times, outputs, n, seed, covariates,
+               between_units):  # fmt: skip
+    """The arguments checked (``who``: the function, for the messages; ``whose``: fit or
+    problem): the times as an array, the outputs, the covariate values."""
+    import tenqsp as tq
+
+    from .errors import nearest
+
+    times = np.asarray(times, float)
+    if times.ndim != 1 or times.size == 0 or np.any(np.diff(times) <= 0):
+        raise ValueError(f"{who}: times are one increasing list of times.")
+    if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+        raise ValueError(f"{who}: n is a positive whole number, got {n!r}.")
+    if isinstance(seed, bool) or not isinstance(seed, int | np.integer):
+        raise TypeError(f"{who}: seed is a whole number, got {seed!r}.")
+    if regimen is not None and not isinstance(regimen, tq.Regimen):
+        raise TypeError(f"{who}: regimen is a TenQSP regimen (tq.bolus(...), "
+                        f"tq.infusion(...)), got {type(regimen).__name__}.")  # fmt: skip
+    known = list(problem._m.observables)
+    outputs = list(problem._outputs()) if outputs is None else list(outputs)
+    for o in outputs:
+        if o not in known:
+            raise ValueError(f"{who}: '{o}' is not an observable of the model.{nearest(o, known)}"
+                             f" Observables: {', '.join(known)}.")  # fmt: skip
+    covariates = _covariates(problem, covariates, who=who, whose=whose)
+    if between_units and not getattr(obj, "q", 0):
+        raise ValueError(f"{who}: between_units=True needs parameters that vary between units "
+                         "(method laplace, or nuts on such a problem).")  # fmt: skip
+    return times, outputs, covariates
+
+
+def _run(problem, obj, X, kind, rng, *, regimen, times, outputs, covariates, between_units,
+         name, who) -> Prediction:  # fmt: skip
+    """The model run once per row of ``X`` (the quantities) at ``times`` under ``regimen``:
+    the typical unit, and with ``between_units`` a new unit (scores drawn from ``rng``)."""
+    import tenqsp as tq
+
+    cond = getattr(obj, "_cond", obj)
+    model = getattr(cond, "_model", problem.model)  # with occasions: the rewritten model
+    q = getattr(obj, "q", 0)
     E = rng.standard_normal((len(X), 1, q)) if between_units else None
 
     # ---- one build of the model for these times and this regimen
@@ -185,7 +213,7 @@ def predict(result, *, regimen=None, times, outputs=None, covariates=None, name=
             ran &= np.all(np.isfinite(v), axis=1)
     failed = int((~ran).sum())
     if failed == len(X):
-        raise RuntimeError(f"predict: the model failed for all {len(X)} draws.")
+        raise RuntimeError(f"{who}: the model failed for all {len(X)} draws.")
 
     rows = []
     for o in outputs:
@@ -198,16 +226,13 @@ def predict(result, *, regimen=None, times, outputs=None, covariates=None, name=
             cols["new unit 95 %"] = np.percentile(g, 95, axis=0)
         rows.append(pd.DataFrame({"time": times, "output": o, **cols}))
     table = pd.concat(rows, ignore_index=True)
-    label = name or "prediction"
-    pr = Prediction(name=label, kind=kind, table=table, n=len(X), failed=failed,
-                    between_units=between_units, regimen=_regimen_text(regimen),
-                    covariates=covariates)  # fmt: skip
-    if name is not None:
-        result.__dict__.setdefault("_predictions", {})[name] = pr
-    return pr
+    label = name or ("prior prediction" if kind == PRIOR else "prediction")
+    return Prediction(name=label, kind=kind, table=table, n=len(X), failed=failed,
+                      between_units=between_units, regimen=_regimen_text(regimen),
+                      covariates=covariates)  # fmt: skip
 
 
-def _covariates(problem, given) -> dict:
+def _covariates(problem, given, *, who: str = "predict", whose: str = "fit") -> dict:
     """The covariate values to predict for: one number for each covariate the fit uses."""
     from .errors import nearest
 
@@ -215,18 +240,19 @@ def _covariates(problem, given) -> dict:
     if given is None:
         given = {}
     if not isinstance(given, dict):
-        raise TypeError(f"predict: covariates is a dict of values, e.g. {{'WT': 70}}, got "
+        raise TypeError(f"{who}: covariates is a dict of values, e.g. {{'WT': 70}}, got "
                         f"{type(given).__name__}.")  # fmt: skip
     if not needed and given:
-        raise ValueError("predict: the fit uses no covariates, so covariates= has nothing to set.")
+        raise ValueError(f"{who}: the {whose} uses no covariates, so covariates= has nothing "
+                         "to set.")  # fmt: skip
     for k in given:
         if k not in needed:
-            raise ValueError(f"predict: '{k}' is not a covariate of the fit.{nearest(k, needed)} "
+            raise ValueError(f"{who}: '{k}' is not a covariate of the {whose}.{nearest(k, needed)} "
                              f"Its covariates: {', '.join(needed)}.")  # fmt: skip
     missing = [k for k in needed if k not in given]
     if missing:
         example = ", ".join(f"'{k}': ..." for k in needed)
-        raise ValueError(f"predict: the fit uses the covariate{'s' if len(needed) > 1 else ''} "
+        raise ValueError(f"{who}: the {whose} uses the covariate{'s' if len(needed) > 1 else ''} "
                          f"{', '.join(needed)}; give the value{'s' if len(needed) > 1 else ''} "
                          f"to predict for: covariates={{{example}}} "
                          f"(missing: {', '.join(missing)}).")  # fmt: skip
@@ -234,7 +260,7 @@ def _covariates(problem, given) -> dict:
     for k in needed:
         v = given[k]
         if isinstance(v, bool) or not isinstance(v, int | float | np.number) or not np.isfinite(v):
-            raise ValueError(f"predict: covariate {k} is one finite number, got {v!r}.")
+            raise ValueError(f"{who}: covariate {k} is one finite number, got {v!r}.")
         out[k] = float(v)
     return out
 

@@ -403,6 +403,12 @@ class Problem:
         self._options: dict = {}
         self._options_origin: str | None = None
 
+    @property
+    def prior_predictions(self) -> dict:
+        """The named prior predictions (``tf.prior_predictive(p, times=..., name=...)``), by
+        name; a fit of this problem lists them in its passport."""
+        return self.__dict__.setdefault("_prior_predictions", {})
+
     # ------------------------------------------------------------------ statements
     def data(self, source, **columns: str) -> None:
         """The data table: a CSV file (NONMEM format by default) or a pandas DataFrame. The

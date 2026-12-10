@@ -162,3 +162,79 @@ def test_a_prediction_for_given_covariates(tmp_path):
         r.predict(times=T, covariates={"WT": 70, "wt": 70})
     with pytest.raises(ValueError, match="one finite number"):
         r.predict(times=T, covariates={"WT": "heavy"})
+
+
+# ----------------------------------------------------------------------- prior predictions
+def test_a_prior_prediction_is_the_model_over_the_prior_draws(tmp_path):
+    """Oracle: the closed form run on each set of quantities drawn (``.draws``), and its
+    percentiles; twice the dose gives twice the curve (the same draws, from the same seed)."""
+    p = problem(tmp_path)
+    dose = tq.bolus("depot", 5.0, times=[0])
+    pr = tf.prior_predictive(p, regimen=dose, times=T, n=400, seed=3)
+    assert pr.kind == P.PRIOR and pr.n == 400 and pr.failed == 0
+    assert list(pr.draws.columns) == ["ka", "CL", "ke"]
+    d = pr.draws
+    curves = np.stack([conc(T, 5.0, *row) for row in d.to_numpy()])
+    t = pr.table
+    np.testing.assert_allclose(t["median"], np.median(curves, axis=0), rtol=1e-5,
+                               atol=1e-9)  # fmt: skip
+    np.testing.assert_allclose(t["2.5 %"], np.percentile(curves, 2.5, axis=0), rtol=1e-5,
+                               atol=1e-9)  # fmt: skip
+    np.testing.assert_allclose(t["97.5 %"], np.percentile(curves, 97.5, axis=0), rtol=1e-5,
+                               atol=1e-9)  # fmt: skip
+    twice = tf.prior_predictive(p, regimen=tq.bolus("depot", 10.0, times=[0]), times=T, n=400,
+                                seed=3)  # fmt: skip
+    np.testing.assert_allclose(twice.table["median"], 2 * t["median"], rtol=1e-6)
+    assert "prior, 400 draws" in pr.summary() and repr(pr).startswith("<Prediction prior")
+    assert not p.prior_predictions  # kept only when named
+    labels = pr.plot().axes[0].get_legend_handles_labels()[1]
+    assert "typical unit, 95 %, prior" in labels
+
+
+def test_a_new_unit_from_the_priors(tmp_path):
+    p = lin_problem(tmp_path)
+    pr = tf.prior_predictive(p, times=T, n=300, seed=2, between_units=True)
+    t = pr.table
+    d = pr.draws
+    typical = np.stack([a * np.exp(-k * T) + b for a, b, k in d[["A.mean", "B.mean", "k"]]
+                        .to_numpy()])  # fmt: skip
+    np.testing.assert_allclose(t["median"], np.median(typical, axis=0), rtol=1e-5, atol=1e-9)
+    assert (t["new unit 95 %"] - t["new unit 5 %"] > 0).all()
+    assert "a new unit's 90 % range" in pr.summary()
+
+
+def test_a_named_prior_prediction_is_in_the_fit_passport(tmp_path):
+    p = problem(tmp_path, options="starts=1 checks=quick")
+    tf.prior_predictive(p, regimen=tq.bolus("depot", 5.0, start=0, every=12, n=3), times=T,
+                        n=50, name="three doses")  # fmt: skip
+    assert list(p.prior_predictions) == ["three doses"]
+    r = tf.fit(p)
+    r.predict(regimen=tq.bolus("depot", 5.0, start=0, every=12, n=3), times=T, n=50,
+              name="three doses")  # fmt: skip
+    pp = r.passport()
+    text = repr(pp)
+    assert "Prior predictions" in text
+    assert "three doses: conc from 0.25 to 24" in text and "prior, 50 draws" in text
+    assert "approximate (from the standard errors), 50 draws" in text
+    assert pp.data["prior_predictions"]["three doses"].endswith("prior, 50 draws")
+
+
+def test_prior_prediction_mistakes_are_named(tmp_path):
+    p = problem(tmp_path)
+    with pytest.raises(ValueError, match="give times= as well"):
+        tf.prior_predictive(p, name="x")
+    with pytest.raises(ValueError, match="give times= as well"):
+        tf.prior_predictive(p, regimen=tq.bolus("depot", 5.0, times=[0]))
+    with pytest.raises(ValueError, match="between_units= .* give times= as well"):
+        tf.prior_predictive(p, between_units=True)
+    with pytest.raises(ValueError, match="prior_predictive: 'cnc' is not an observable"):
+        tf.prior_predictive(p, times=T, outputs=["cnc"])
+    with pytest.raises(TypeError, match="TenQSP regimen"):
+        tf.prior_predictive(p, times=T, regimen={"depot": 5})
+    with pytest.raises(ValueError, match="vary between units"):
+        tf.prior_predictive(p, times=T, between_units=True)
+    with pytest.raises(ValueError, match="the problem uses no covariates"):
+        tf.prior_predictive(p, times=T, covariates={"WT": 70})
+    with pytest.raises(ValueError, match="n is a positive whole number"):
+        tf.prior_predictive(p, times=T, n=0)
+    assert not p.prior_predictions
