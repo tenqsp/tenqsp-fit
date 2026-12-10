@@ -2189,6 +2189,16 @@ class Problem:
         return (f"kept above 0 by a smooth floor at {_num(float(atol))} (the solver's atol): "
                 + ", ".join(floored))  # fmt: skip
 
+    def likelihood_contract(self):
+        """The likelihood contract: for each observed output, its sampling unit, the
+        dependence it assumes, its likelihood (error model, scale, censoring, smooth floor;
+        exact or not) and its effective sample size. ``print`` shows it; ``.links`` holds one
+        dict per output. A fit's passport adds how the whole likelihood is computed."""
+        from .contract import contract
+
+        self.check()
+        return contract(self)
+
     def _feeds_fit_formula(self, name: str) -> bool:
         texts = [d.formula for d in self._defines] + [
             v for d in self._varying() for _, v in d.dist.args if isinstance(v, str)
