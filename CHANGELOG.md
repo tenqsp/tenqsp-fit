@@ -6,6 +6,13 @@ versioning; `0.x` releases may change the API.
 ## [Unreleased]
 
 ### Added
+- **Steady-state doses, resets and model-set infusions from the data.** Dose records at
+  steady state (`SS` 1 or 2, with `II`), resets (`EVID 3`, and `EVID 4` for a reset and a
+  dose) and infusions whose rate or duration the model sets (`RATE -1`, `-2`, with
+  `rate centr = R1` or `duration centr = D1` in the model, the parameter then estimable) are
+  read instead of refused. `check()` names the rows of a `RATE -1`/`-2` record into a
+  compartment where the model sets no rate or duration; `table()` writes the records back so
+  that they read the same; a unit's summary counts its resets. Needs TenQSP 0.9.6.
 - **The likelihood contract.** `problem.likelihood_contract()` declares, for each observed
   output, its sampling unit (an observation), the dependence it assumes (residuals
   independent; within a unit through its varying values, and within an occasion), its
