@@ -250,7 +250,8 @@ def plot_data(problem, *, log: bool = False, ncols: int = 3):
     for ax in axes[len(links) :]:
         ax.set_visible(False)
     doses = sorted({float(e["start"] if e["kind"] == "infusion" else e["time"])
-                    for u in units for e in U.events(u.scenario)})  # fmt: skip
+                    for u in units for e in U.events(u.scenario)
+                    if e["kind"] != "reset"})  # fmt: skip
     for ax, lhs in zip(axes, links, strict=False):
         n = 0
         for u in units:

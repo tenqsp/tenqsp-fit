@@ -30,9 +30,6 @@ something else.
 
 | Not yet | Instead, for now |
 |---|---|
-| `EVID` 3 or 4 (a reset) | split the unit at the reset into two units |
-| `SS` (steady-state doses) | the dosing history with `ADDL` and `II` before the first measurement |
-| `RATE` −1 or −2 (rate or duration set by the model) | `RATE` or `DUR` in the data |
 | measurements above an upper limit (censoring from above) | censoring below a limit (M3) only |
 
 ## Results

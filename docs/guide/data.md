@@ -112,7 +112,9 @@ doses      AMT by CMT: 1 -> depot   12 rows
 ```
 
 Dose records are read by TenQSP: boluses, infusions (`RATE`, or `DUR` for the duration),
-and repeated doses (`ADDL` with `II`). A record of an infusion of 100 at rate 50, repeated
+repeated doses (`ADDL` with `II`), doses at steady state (`SS` 1 or 2, with `II`), resets
+(`EVID 3`, and `EVID 4` for a reset and a dose) and infusions whose rate or duration the model
+sets (`RATE -1` or `-2`; see below). A record of an infusion of 100 at rate 50, repeated
 twice every 12 h, is read as three infusions (with `doses into centr`):
 
 ```text
@@ -139,8 +141,14 @@ print(p.table())
 5   1  25.0     0    NaN   NaN    NaN  conc  4.4
 ```
 
-Not read yet, each with a message saying what to do instead: steady-state doses (`SS`), resets
-(`EVID 3` and `4`), a rate or duration set by the model (`RATE -1`, `-2`), doses into a field
+`RATE -2` needs the model to set the duration of infusions into that compartment, as NONMEM
+needs `D1` in `$PK`: a line `duration centr = D1` in the model, with `D1` a parameter, which
+can then be estimated (`estimate D1 ~ lognormal(...)`); `RATE -1` needs `rate centr = R1`.
+`check()` names the rows when the model has no such line. A dose at steady state is the state
+after many doses every `II`, worked out with the parameters at the dose's time, as NONMEM
+does; `SS 1` replaces the state with it, `SS 2` adds it.
+
+Not read yet, each with a message saying what to do instead: doses into a field
 over a continuous axis (doses go into compartments and into elements of fields over
 categorical axes), and a measurement at the time of a
 dose into a compartment it reads directly when the measurement row comes before the dose row
