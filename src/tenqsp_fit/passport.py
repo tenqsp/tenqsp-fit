@@ -6,10 +6,13 @@ what they do not, with every default, the checks and how the run can be repeated
 ``.to_dict()`` as plain data (JSON); ``result.save(folder)`` writes ``passport.md`` and
 ``passport.json``.
 
-Sections, in order: (1) the run; (2) each quantity: estimate, uncertainty, how
+Sections, in order: (1) the run, and the likelihood contract (each observed output's
+sampling unit, dependence, likelihood and effective sample size, and how the whole likelihood
+is computed); (2) each quantity: estimate, uncertainty, how
 well it is determined, its profile's shape when one was computed, its prior and, for NUTS,
 how much the data narrowed it; (3) ridges and the condition number; (4) the
-doctor's findings; (5) the numerical checks; (6) named predictions
+doctor's findings; (5) the numerical checks; (6) named predictions, and the named prior
+predictions of the problem when there are any;
 (7) TenQSP's own reports: ``validate()``, ``diagnostics()`` at the estimate with how
 well the ledger closed, and ``explain()`` with its numerical safeguards.
 """
@@ -141,6 +144,13 @@ def passport(result) -> Passport:
         lines.append("written priors used: the estimates are the posterior mode")
     sections.append(("The run", lines))
 
+    # the likelihood contract
+    from .contract import contract
+
+    lc = contract(p, result.method)
+    sections.append(("Likelihood contract", lc.lines()))
+    data["likelihood"] = lc.to_dict()
+
     # 2. each quantity
     q = _quantities(result, doctor)
     sections.append(("Each quantity", q))
@@ -189,6 +199,11 @@ def passport(result) -> Passport:
         "none (result.predict(..., name=) adds one)"]  # fmt: skip
     sections.append(("Named predictions", lines))
     data["predictions"] = {name: pr.summary() for name, pr in preds.items()}
+    prior = getattr(result.problem, "prior_predictions", {}) or {}
+    if prior:
+        sections.append(("Prior predictions",
+                         [f"{name}: {pr.summary()}" for name, pr in prior.items()]))  # fmt: skip
+    data["prior_predictions"] = {name: pr.summary() for name, pr in prior.items()}
 
     # 7. TenQSP's reports
     lines, tq_data = _tenqsp_reports(result)

@@ -212,6 +212,8 @@ def default(name: str, start: float, scale) -> Prior | str:
     if kind == "log":
         dist = Distribution("lognormal", (("median", start), ("sdlog", DEFAULT_SDLOG)))
         return Prior(name, dist, False)
+    if name.endswith(".power"):  # a Box-Cox power: 0 is the lognormal, +-2 already far
+        return Prior(name, Distribution("normal", (("mean", start), ("sd", 1.0))), False)
     if start == 0:
         return (
             f"{name} starts at 0 and takes any sign, so there is no scale for a default "

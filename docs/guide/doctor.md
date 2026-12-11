@@ -244,16 +244,35 @@ it as `passport.md` and `passport.json`. Its sections:
 | Section | Holds |
 |---|---|
 | The run | method, optimizer, status, −2LL, options, the SHA-256 of the problem text, the data file with its SHA-256, column map and rows (measured, linked, doses, left out by `ignore`), the SHA-256 of the data as read, versions, platform, time, what the smooth floor keeps above 0 |
+| Likelihood contract | for each observed output: its sampling unit, the dependence it assumes, its likelihood (error model, scale, censoring, smooth floor; exact or not) and its effective sample size; and how the method computes the whole likelihood (see below) |
 | Each quantity | estimate, SE, 95 % interval, whether it is determined (`yes`, `weakly`, `not (ridge)`), its profile's shape when one was computed, its prior |
 | Ridges and determined combinations | the ridges, the condition number, and the eigenvalues of the correlation matrix of the estimates |
 | The doctor's findings | the findings above, other than the numerical ones |
 | Numerical checks | the tolerance and gradient checks, failed runs with their causes, starts redrawn |
 | Named predictions | each `result.predict(..., name=...)` |
+| Prior predictions | each `tf.prior_predictive(problem, times=..., name=...)` made before the fit (only when there are any) |
 | TenQSP's reports | the model's `validate()`, `diagnostics()` of a run at the estimates with how well the ledger closed, and `explain()` with its list of numerical safeguards |
 
 A profile's shape is `closed` (past the cut-off on both sides), or for a side that is not:
 `flat` (−2LL rose by less than 1) or `not reached` (rising, but the profile stopped short:
 profile further). A set in pieces says how many, and a better fit found is added.
+
+### The likelihood contract
+
+What each observed output's likelihood assumes, declared so that data from different sources
+are not combined unawares. Before a fit, `p.likelihood_contract()` gives it for the problem
+(`print` shows it; `.links` holds one dict per output, `.to_dict()` plain data); the passport
+adds how the method computes the whole likelihood.
+
+| Part | Says |
+|---|---|
+| sampling unit | what one term of the likelihood is: an observation, one row of the data |
+| dependence | residuals independent; with parameters that vary between units, correlated within a unit only through its values (named), and within an occasion through those that vary between occasions |
+| likelihood | the error model and its formula, the scale of a link such as `log10(conc)`, censoring (M3, or between two limits), the smooth floor when it applies; exact, or exact given the units' values. A written `likelihood` is reported as written, not checked |
+| effective sample size | the measurements used, censored ones counted and those left out by `ignore` not, in how many units |
+| whole problem | `optimize`: exact; `laplace`: the Laplace approximation (FOCE-I), approximate; `saem`: the exact likelihood by stochastic EM, −2LL by importance sampling (Monte Carlo error); `nuts`: the exact joint posterior |
+
+The declarations are recorded, not enforced: nothing is refused on their account yet.
 
 The passport of the theophylline fit, after a named prediction (start and end):
 
@@ -274,6 +293,13 @@ data as read SHA-256 a1d839ceef82514b7de1befce5e24e811ebcc9b2868a5dd238b68e2431a
 versions: tenqsp_fit 0.4.0, tenqsp 0.9.2, jax 0.12.1, numpy 2.5.5, pandas 3.1.1, python 3.12.15, scipy 1.18.1, numpyro 0.22.0, arviz_stats 1.3.3
 platform Linux x86_64; 6 s
 all units run as one build of the model (TenQSP pads the shorter ones with slots at t = +inf; this changes the results by about the solver's tolerance)
+
+Likelihood contract
+-------------------
+conc = DV: sampling unit observation (one row of the data); effective sample size 132 measurements in 12 units
+  dependence: residuals independent given the unit's values; within a unit, correlated through its values (ka, CL)
+  likelihood: normal residuals, additive (sd = a); exact given the units' values
+whole problem: -2LL by the Laplace approximation (FOCE-I) over the units' values: approximate
 
 Each quantity
 -------------

@@ -24,6 +24,38 @@ with \(-2LL\) the likelihood given the units' values (error models, censored mea
 \(E\) the units' independent scores (correlated through `correlate` by the Cholesky factor of
 \(R\)), \(p(x)\) the priors and the last term the Jacobian of the estimation scales.
 
+### Centred or non-centred
+
+By default NUTS samples each unit's normal score, and the unit's value follows from it and
+the population values (non-centred). `method nuts centred=CL,V` (`p.method("nuts",
+centred=["CL", "V"])`; `centred=all` or `True` for every varying parameter) samples instead
+each unit's value itself, on the scale where its family is normal (log CL for a lognormal,
+logit for a logitnormal, as is for a normal), with the population distribution as its prior:
+\(\log CL_i \sim N(\log \text{median}_i, \text{sdlog}^2)\), the median from its covariate
+formula. The term \(\tfrac12 \lVert E \rVert^2\) then becomes, for those parameters, minus the
+log density of the units' values under the population distribution (correlated as written).
+
+Which samples better depends on how well the data determine each unit:
+
+| The data per unit | Better | Why |
+|---|---|---|
+| many measurements (low shrinkage) | centred | the scores are tied tightly to the population values; NUTS crosses that narrow ridge in many small steps |
+| few measurements (high shrinkage) | non-centred | the centred values and their spread form a funnel: divergences, a low ESS of the spread |
+
+On theophylline (12 subjects, 11 samples each; ka and CL lognormal, shrinkage near 0; 4
+chains of 500 warmup and 500 draws), centred ka and CL took 10 steps per draw instead of 21,
+half the time, with no divergence instead of 1, and an effective sample size of ka's median of
+1660 instead of 350; the two runs agree on the posterior. After a NUTS run the doctor names the parameters with shrinkage below
+20 % at the starting fit (suggesting them for `centred=`), and any centred one with shrinkage
+above 30 %.
+
+- Only normal, lognormal and logitnormal parameters can be centred (the others are sampled
+  from their scores).
+- The parameters of one `correlate` line are all centred or all not.
+- Effects between occasions stay non-centred around the unit's value.
+- The results are the same either way: the draws, each unit's scores
+  (`result.to_arviz()`, `result.modes`) and `result.vpc(conditional=True)`.
+
 ## Priors
 
 Every estimated quantity has a prior: the one written (`prior ke ~ gamma(mean=0.08, cv=0.5)`)

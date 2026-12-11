@@ -118,6 +118,49 @@ def test_vpc_population_draws_new_units(population):
     assert inside.all()
 
 
+def test_conditional_vpc_draws_each_unit_given_its_data(population):
+    """``vpc(conditional=True)``: every simulated study keeps the data's units, each unit's
+    scores drawn given its data. The linear model is linear and normal in its scores, so the
+    distribution given the data is normal and known: the draws' mean and covariance match it,
+    per unit."""
+    from tenqsp_fit.results import _conditional
+
+    e = population.estimates
+    k, sigma = e["k"], e["y.additive"]
+    m = np.array([e["A.mean"], e["B.mean"]])
+    s = np.array([e["A.sd"], e["B.sd"]])
+    df = population.problem._data.table
+    _, Z = _conditional(population, 20000, np.random.default_rng(0))
+    for i, (_, d) in enumerate(df.groupby("ID", sort=False)):
+        X = np.column_stack([np.exp(-k * d.TIME.to_numpy()), np.ones(len(d))]) * s
+        cov = np.linalg.inv(np.eye(2) + X.T @ X / sigma**2)  # of the scores
+        mean = cov @ X.T @ (d.DV.to_numpy() - X @ (m / s)) / sigma**2
+        se = np.sqrt(cov.diagonal().max() / len(Z))
+        np.testing.assert_allclose(Z[:, i].mean(axis=0), mean, atol=4 * se + 1e-6)
+        np.testing.assert_allclose(np.cov(Z[:, i].T), cov, rtol=0.05, atol=1e-4)
+
+
+def test_conditional_vpc(population, pooled):
+    """The data's own units: the band around each simulated percentile is narrower than with
+    new units (the studies differ only by the units' uncertainty and the residual errors),
+    labelled, the data's median inside; refused where one set of values fits every unit."""
+    marginal = population.vpc(n=200, seed=1).table
+    v = population.vpc(n=200, seed=1, conditional=True)
+    assert v.conditional and "conditional VPC" in repr(v)
+    assert "conditional VPC" in v.figure.axes[0].figure._suptitle.get_text()
+    t = v.table
+    assert list(t.columns) == list(marginal.columns)
+    for p in ("p5", "p50", "p95"):
+        width = t[f"sim {p} hi"] - t[f"sim {p} lo"]
+        assert (width < marginal[f"sim {p} hi"] - marginal[f"sim {p} lo"]).all(), p
+    inside = (t["obs p50"] >= t["sim p50 lo"]) & (t["obs p50"] <= t["sim p50 hi"])
+    assert inside.all()
+    with pytest.raises(ValueError, match="one set of values fits every unit"):
+        pooled.vpc(n=5, conditional=True)
+    with pytest.raises(ValueError, match="True or False"):
+        population.vpc(n=5, conditional="yes")
+
+
 def test_profile_matches_the_closed_form(pooled):
     """Each point: ke held, ka and CL refitted; -2LL above the minimum = (SSR - SSR_min)/sd^2
     of the closed-form least-squares fit at that ke."""

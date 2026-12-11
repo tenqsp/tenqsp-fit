@@ -6,6 +6,55 @@ versioning; `0.x` releases may change the API.
 ## [Unreleased]
 
 ### Added
+- **The likelihood contract.** `problem.likelihood_contract()` declares, for each observed
+  output, its sampling unit (an observation), the dependence it assumes (residuals
+  independent; within a unit through its varying values, and within an occasion), its
+  likelihood (error model, scale, censoring, smooth floor; exact or exact given the units'
+  values; a written likelihood as written) and its effective sample size (measurements used,
+  censored ones counted, in how many units). The passport shows it after "The run", with how
+  the method computes the whole likelihood (exact, Laplace/FOCE-I, stochastic EM with −2LL by
+  importance sampling, or the exact posterior), and `passport.json` holds it under
+  `likelihood`. Recorded, not yet enforced.
+- **Prior predictions for a regimen.** `tf.prior_predictive(problem, regimen=, times=,
+  outputs=, covariates=, between_units=, n=, seed=, name=)` predicts before the fit, as
+  `result.predict` does after it: the typical unit's outputs at `times` under `regimen`, the
+  median and 95 % interval over draws from the priors, labelled `prior` (`.draws` holds the
+  draws). `name=` keeps it in `problem.prior_predictions`, and a fit of the problem lists it in
+  its passport under "Prior predictions". Without `times=`, `tf.prior_predictive` is the
+  prior predictive check against the data, as before. Checked against the closed form run on
+  each draw.
+- **Centred sampling under NUTS.** `method nuts centred=CL,V` (`p.method("nuts",
+  centred=["CL", "V"])`, or `centred=all`) samples those varying parameters as each unit's
+  value on the scale where its family is normal, with the population distribution as its
+  prior, instead of its normal score. Better when the data determine each unit well (low
+  shrinkage); the non-centred default stays better when they do not. Normal, lognormal and
+  logitnormal; a `correlate` block all centred or none; effects between occasions stay
+  non-centred. After a NUTS run the doctor notes parameters with shrinkage below 20 % (for
+  `centred=`) and centred ones above 30 %. Checked: the centred potential equals the
+  non-centred one plus the log Jacobian of the change, to rounding.
+- **Conditional VPC.** `result.vpc(conditional=True)` simulates the data's own units instead
+  of new ones: each study draws every unit's scores given its data (after laplace, a normal at
+  the conditional mode with the inverse FOCE-I curvature as covariance; after saem, the same at
+  the conditional mean; after nuts, the units' scores of the study's posterior draw), then
+  residual errors. It checks the structural and error models given the units. Labelled in the
+  title; `VPC.conditional`. Checked against the closed-form distribution of the linear model's
+  scores given the data.
+- **More distributions between units: `gamma`, `beta`, `boxcox`, `student` and
+  `logstudent`.** `gamma` and `beta` (already priors) now also describe how a parameter
+  varies between units, in all their ways of writing (`gamma(mean, cv)`, `beta(mean,
+  concentration)`, ...), with covariate formulas as for the other families. Three new
+  families add a shape: `boxcox(median, sdlog, power)` (NONMEM's Box-Cox on the log scale,
+  Petersson et al. 2009; `power=0` is the lognormal), `student(mean, sd, df)` and
+  `logstudent(median, sdlog, df)` (heavier tails than the normal and the lognormal). The shape
+  is estimated with the rest, or held with `fix()`. Each unit's value is still the family's
+  quantile at its normal score, so `method laplace` and `nuts` take every family; the gamma,
+  beta and Student-t quantiles and their derivatives by the score and the shapes (to second
+  order, as the Laplace gradient needs) are computed here, as JAX has neither, and checked
+  against SciPy to 1e-11 at scores from −8 to 8. `method laplace` fits a shape with its exact
+  gradient: on the theophylline data, Box-Cox on ka reaches −2LL 351.62 at power 0.75
+  (lognormal: 353.98), the minimum of a profile over the power. The doctor reports whether
+  the data determine a shape, and −2LL at the simpler family it contains. `method saem`
+  keeps normal, lognormal and logitnormal.
 - **Covariates that change within a unit.** A covariate whose value changes within a unit
   (a weight at each visit, a creatinine clearance) is now read at every time, and the
   parameters computed from it change with time: each stretch of time has its own value, from

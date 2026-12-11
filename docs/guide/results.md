@@ -220,7 +220,8 @@ result.plot_individual(units=[1, 2, 3, 4])
 
 ```python
 v = result.vpc()      # n=200, seed=0, bins=None, percentiles=(5, 50, 95), interval=0.95, log=False,
-                      # rtol=None, atol=None (the fit's solver tolerances), by=None
+                      # rtol=None, atol=None (the fit's solver tolerances), by=None,
+                      # conditional=False
 v.figure              # the plot
 v.table               # the numbers
 ```
@@ -241,6 +242,17 @@ own time bins and percentiles, and `v.table` gets a `GROUP` column. The value is
 each measurement's row, so a column that changes within a unit works too; 12 values at most
 (group a continuous covariate in a column of its own). `tf.prior_predictive(problem,
 by="GROUP")` does the same before fitting.
+
+`result.vpc(conditional=True)` keeps the data's own units instead of drawing new ones: each
+simulated study draws every unit's scores from their distribution given that unit's data, then
+residual errors. After `method laplace` that distribution is a normal at the unit's conditional
+mode, with the inverse of its FOCE-I curvature as covariance; after `method saem`, the same
+centred at the conditional mean from its chains; after `method nuts`, each study takes one
+posterior draw, its quantities and its units' scores together. Holding each unit at its mode
+(its EBE) instead would leave out how uncertain the unit's parameters are, and give too
+narrow a band for a unit with few measurements. A conditional VPC checks the structural and
+error models given the units; the default checks the distribution of the units as well. The
+title says "conditional VPC (each unit's own parameters)" and `v.conditional` is `True`.
 
 The simulations run at the fit's solver tolerances (`options rtol`, `atol`). A fit set to
 `rtol=1e-10` for the last digits of −2LL makes every simulated study that much slower, though
@@ -395,6 +407,9 @@ pred.table
 | `between_units` | also a new unit's 90 % range (`new unit 5 %`, `new unit 95 %`) |
 | `name` | keeps the prediction in the passport |
 | `seed` | the random draws: the same seed, the same prediction |
+
+Before the fit, `tf.prior_predictive(problem, regimen=..., times=...)` makes the same
+prediction from the priors (see [the prior predictive check](python.md#a-prior-prediction-for-a-regimen)).
 
 The median and its 2.5–97.5 % interval are the typical unit's. After `optimize` and `laplace`
 the interval comes from draws of the estimates from their standard errors and correlations and

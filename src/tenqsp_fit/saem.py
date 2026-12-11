@@ -127,7 +127,8 @@ def refusal(problem) -> str | None:
         if d.dist.name not in GAUSSIAN:
             return (
                 f"method saem: {d.name} has a {d.dist.name} distribution between units; saem "
-                "takes normal, lognormal and logitnormal (use method laplace for the others)."
+                "takes normal, lognormal and logitnormal (use method laplace or nuts for the "
+                "others)."
             )
     names = {d.name for d in problem._varying()}
     changing = set(problem._changing())

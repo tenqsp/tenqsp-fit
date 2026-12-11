@@ -25,6 +25,7 @@ from .distributions import (
     _LATER,
     BETWEEN_UNITS,
     ERROR_FORMS,
+    PRIORS,
     SPREADS,
     Distribution,
     ErrorModel,
@@ -32,6 +33,7 @@ from .distributions import (
     _as_float,
     _formula_text,
     _num,
+    not_a_prior,
     occasion_arg,
 )
 from .errors import ProblemError, nearest
@@ -44,11 +46,14 @@ METHODS = {
     "optimize": ("one set of parameters: least squares or maximum likelihood", ()),
     "laplace": ("population, FOCE-I", ()),
     "saem": ("population, SAEM", ("explore", "smooth", "replicates", "chains", "samples")),
-    "nuts": ("Bayesian, NUTS sampling", ("chains", "warmup", "samples", "target_accept")),
+    "nuts": (
+        "Bayesian, NUTS sampling",
+        ("chains", "warmup", "samples", "target_accept", "centred"),
+    ),
 }
 # a method's options with their defaults (printed in the summary)
 METHOD_DEFAULTS = {
-    "nuts": {"chains": 4, "warmup": 1000, "samples": 1000, "target_accept": 0.9},
+    "nuts": {"chains": 4, "warmup": 1000, "samples": 1000, "target_accept": 0.9, "centred": False},
     "saem": {"explore": 150, "smooth": 100, "replicates": 3, "samples": 1000},
 }
 CONSTANTS = {"e": "exp(1)"}  # names users may expect (TenQSP knows pi, not e)
@@ -56,6 +61,25 @@ CONSTANTS = {"e": "exp(1)"}  # names users may expect (TenQSP knows pi, not e)
 OPTIONS = {"rtol": 1e-6, "atol": None, "starts": 1, "seed": 0, "maxiter": None, "progress": None,
            "checks": "full", "timeout": None, "cache": "on", "backend": "auto",
            "se": "hessian"}  # fmt: skip
+
+
+def _centred_option(v):
+    """``method nuts centred=``: False, ``"all"``, or the names joined by commas (as the
+    text writes them)."""
+    if v is True or (isinstance(v, str) and v.strip().lower() in ("all", "true")):
+        return "all"
+    if v is False or (isinstance(v, str) and v.strip().lower() in ("false", "none", "")):
+        return False
+    names = [n.strip() for n in v.split(",")] if isinstance(v, str) else v
+    if (
+        not isinstance(names, (list, tuple))
+        or not names
+        or not all(isinstance(n, str) and _NAME.fullmatch(n) for n in names)
+    ):
+        raise ValueError(f"method nuts: centred is True, 'all', or the names of parameters that "
+                         f"vary between units (centred=['CL', 'V']; in text centred=CL,V), "
+                         f"got {v!r}.")  # fmt: skip
+    return ",".join(dict.fromkeys(names))
 
 
 class _Text(str):
@@ -381,6 +405,12 @@ class Problem:
         self._method: _Method | None = None
         self._options: dict = {}
         self._options_origin: str | None = None
+
+    @property
+    def prior_predictions(self) -> dict:
+        """The named prior predictions (``tf.prior_predictive(p, times=..., name=...)``), by
+        name; a fit of this problem lists them in its passport."""
+        return self.__dict__.setdefault("_prior_predictions", {})
 
     # ------------------------------------------------------------------ statements
     def data(self, source, **columns: str) -> None:
@@ -1003,6 +1033,8 @@ class Problem:
             )
         if not isinstance(dist, Distribution):
             raise TypeError(f"prior {name}: give a distribution, e.g. tf.normal(mean=0, sd=1).")
+        if dist.name not in PRIORS:
+            raise ValueError(f"prior {name}: {not_a_prior(dist.name)}")
         for _, v in dist.args:
             if isinstance(v, str):
                 raise ValueError(f"prior {name}: the arguments of a prior are numbers.")
@@ -1019,7 +1051,9 @@ class Problem:
         sampling; options ``explore``, ``smooth``, ``replicates``, ``chains``, ``samples``:
         see docs/methods/saem.md), ``"nuts"`` (Bayesian; options ``chains``, ``samples``,
         ``warmup``, ``target_accept``: the acceptance rate warmup tunes the step size to, 0.9 by
-        default; higher means smaller steps, slower and with fewer divergences)."""
+        default; higher means smaller steps, slower and with fewer divergences; ``centred``:
+        the varying parameters sampled as each unit's value rather than its normal score,
+        ``True`` or ``"all"`` for every one, or a list of names; ``False`` by default)."""
         if name not in METHODS:
             raise ValueError(
                 f"unknown method '{name}'.{nearest(name, METHODS)} Methods: {', '.join(METHODS)}."
@@ -1029,6 +1063,9 @@ class Problem:
             if k not in allowed:
                 more = f" Its options: {', '.join(allowed)}." if allowed else ""
                 raise TypeError(f"method {name}: unknown option '{k}'.{nearest(k, allowed)}{more}")
+            if k == "centred":
+                options[k] = _centred_option(v)
+                continue
             if k == "target_accept":
                 if not (isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < 1):
                     raise ValueError(f"method {name}: target_accept is a number between 0 and 1 "
@@ -1037,6 +1074,8 @@ class Problem:
                 raise ValueError(f"method {name}: {k} must be a positive whole number, got {v!r}.")
         if self._method is not None:
             raise ValueError(f"the method is given twice ({self._method.name} and {name}).")
+        if options.get("centred", None) is False:
+            del options["centred"]  # the default, not written
         self._method = _Method(name, dict(options))
 
     def options(self, **options) -> None:
@@ -1480,7 +1519,7 @@ class Problem:
 
     def _starts(self) -> tuple[list[str], np.ndarray, list[tuple[float, float]]]:
         """The estimated quantities, their starts and bounds ((-inf, inf) when none is given;
-        a logitnormal's median is in (0, 1), a correlation in (-1, 1))."""
+        a logitnormal's median and a beta's mean are in (0, 1), a correlation in (-1, 1))."""
         names = self.estimated()
         start, bounds = {}, {}
         for d in self._params:
@@ -1491,7 +1530,7 @@ class Problem:
                 for k, v in d.dist.args:
                     if isinstance(v, float):
                         start[f"{d.name}.{k}"] = v
-                        if d.dist.name == "logitnormal" and k == "median":
+                        if (d.dist.name, k) in (("logitnormal", "median"), ("beta", "mean")):
                             bounds[f"{d.name}.{k}"] = (0.0, 1.0)
         for c in self._correlations:
             for i, a in enumerate(c.names):
@@ -1515,7 +1554,10 @@ class Problem:
                 kinds[d.name] = d.kind
             elif isinstance(d, _Estimate) and d.dist is not None:
                 for k, _ in d.dist.args:
-                    if (d.dist.name, k) in (("normal", "mean"), ("lognormal", "meanlog")):
+                    if (d.dist.name, k) in (
+                        ("normal", "mean"), ("lognormal", "meanlog"), ("student", "mean"),
+                        ("boxcox", "power"),
+                    ):  # fmt: skip
                         kinds[f"{d.name}.{k}"] = "as is"
         return [kinds.get(n) for n in names]
 
@@ -2142,6 +2184,16 @@ class Problem:
         atol = self._options.get("atol") or 1e-6
         return (f"kept above 0 by a smooth floor at {_num(float(atol))} (the solver's atol): "
                 + ", ".join(floored))  # fmt: skip
+
+    def likelihood_contract(self):
+        """The likelihood contract: for each observed output, its sampling unit, the
+        dependence it assumes, its likelihood (error model, scale, censoring, smooth floor;
+        exact or not) and its effective sample size. ``print`` shows it; ``.links`` holds one
+        dict per output. A fit's passport adds how the whole likelihood is computed."""
+        from .contract import contract
+
+        self.check()
+        return contract(self)
 
     def _feeds_fit_formula(self, name: str) -> bool:
         texts = [d.formula for d in self._defines] + [

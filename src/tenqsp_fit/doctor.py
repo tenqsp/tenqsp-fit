@@ -64,8 +64,12 @@ WEAK_RSE = 50.0  # others: RSE % above this
 PARTNER = 0.9  # |correlation| that names a partner
 OPTIMA_GAP = 0.1  # -2LL apart: different optima
 LOW_ESS = 50  # importance sampling: a unit with fewer effective draws is uncertain
+DF_NORMAL = 100.0  # a Student-t's df interval past this: the data do not ask for heavy tails
+DF_ABOUT_NORMAL = 1000.0  # the df that stands for the normal limit (within 0.1 %)
+SHAPE_SHORT = 0.01  # -2LL lower at the simpler shape by more than this: stopped short
 SPREAD_ZERO = 0.01  # a spread (sd, sdlog, cv, sdlogit) below this; a var below its square
 SHRINKAGE = 0.30
+CENTRED_SHRINKAGE = 0.20  # below this, a parameter's units are well determined: centred
 FEW_OCCASIONS = 10  # units with two occasions or more, below which a spread between them is weak
 FAILED_SHARE = 0.01  # failed runs above this share of the fit's runs: a warning
 TIGHTEN = 100.0  # the tolerance and gradient checks run at rtol / TIGHTEN
@@ -151,6 +155,8 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
         out += _convergence(result)
         out += _contraction(result)
         out += _weak_posterior(result)
+        out += _shapes(result)
+        out += _centring(result)
     else:
         out += _converged(result)
         out += _determination(result)
@@ -158,6 +164,7 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
         out += _exact(result)
         out += _bounds(result)
         out += _spreads(result)
+        out += _shapes(result)
         out += _occasions(result)
         out += _shrinkage(result)
         out += _failed(result)
@@ -575,6 +582,86 @@ def _spreads(result) -> list[Finding]:
     return out
 
 
+def _shapes(result) -> list[Finding]:
+    """A shape estimated with a distribution between units (a Box-Cox power, a Student-t's
+    degrees of freedom): whether the data determine it (its 95 % interval against the
+    simpler family it contains: power 0, the lognormal; many degrees of freedom, the normal
+    or lognormal) and, after method laplace, -2LL with the shape at that simpler value and
+    the other estimates held: at most what estimating the shape gained (below the fit's
+    -2LL: the fit stopped short)."""
+    from .distributions import SHAPES
+
+    obj = getattr(result, "objective", None)
+    varying = getattr(obj, "varying", ()) or ()
+    names = list(getattr(result, "names", ()))
+    if not varying or not names:
+        return []
+    try:
+        table = result.table().set_index("quantity")
+    except Exception:  # no table (a failed fit)
+        return []
+    out = []
+    for vname, dist in varying:
+        key = SHAPES.get(dist.name)
+        name = f"{vname}.{key}"
+        if key is None or name not in names or name not in table.index:
+            continue
+        v = result.estimates[name]
+        lo, hi = float(table.at[name, "CI 2.5 %"]), float(table.at[name, "CI 97.5 %"])
+        simple = 0.0 if key == "power" else DF_ABOUT_NORMAL
+        family = "the lognormal" if dist.name != "student" else "the normal"
+        undetermined = (
+            (lo <= 0.0 <= hi) if key == "power" else (not math.isfinite(hi) or hi > DF_NORMAL)
+        )
+        if undetermined:
+            what = "covers 0" if key == "power" else f"reaches past {DF_NORMAL:g}"
+            out.append(Finding(
+                "shape not determined", "note",
+                f"{name} is {v:.3g} (95 % interval {lo:.3g} to {hi:.3g}), which {what}: the "
+                f"data do not tell {vname}'s distribution from {family}.",
+                f"{family} is the simpler model ({key}=fix({simple:g}), or the family "
+                "itself).",
+            ))  # fmt: skip
+        gained = _shape_gain(result, names.index(name), simple)
+        if gained is None:
+            continue
+        ev = {"-2LL": float(result.m2ll), f"-2LL at {key} {simple:g}": gained + result.m2ll}
+        if gained < -SHAPE_SHORT:
+            out.append(Finding(
+                "shape: stopped short", "warning",
+                f"-2LL with {name} at {simple:g} (the other estimates held) is "
+                f"{-gained:.3g} below the fit's: the fit stopped short of the simpler model.",
+                f"refit with {key}=fix({simple:g}), and compare.", ev,
+            ))  # fmt: skip
+        else:
+            out.append(Finding(
+                "shape", "note",
+                f"-2LL with {name} at {simple:g} ({family}; the other estimates held) is "
+                f"{gained:.3g} above the fit's: estimating {key} gains at most that much.",
+                evidence=ev,
+            ))  # fmt: skip
+    return out
+
+
+def _shape_gain(result, i: int, simple: float) -> float | None:
+    """-2LL with estimate ``i`` at ``simple`` (the others held) minus the fit's, after method
+    laplace (its one compiled function, from the fit's modes); None otherwise."""
+    from .laplace import Laplace
+    from .optimize import to_u
+
+    obj = result.objective
+    if not isinstance(obj, Laplace) or getattr(result, "modes", None) is None:
+        return None
+    x = np.array(result.x, dtype=float)
+    x[i] = simple
+    try:
+        v = float(obj.evaluate(jnp.asarray(to_u(x, result.scales)), result.modes,
+                               gradient=False)[0])  # fmt: skip
+    except Exception:  # a failed run: no comparison
+        return None
+    return v - float(result.m2ll) if math.isfinite(v) else None
+
+
 def _occasions(result) -> list[Finding]:
     obj = getattr(result, "objective", None)
     cond = getattr(obj, "_cond", obj)
@@ -686,6 +773,55 @@ def _shrinkage(result) -> list[Finding]:
         "of them (and of their relation to covariates) are unreliable.",
         "judge the model by the VPC, not by the units' values.",
     )]  # fmt: skip
+
+
+def _centring(result) -> list[Finding]:
+    """After NUTS: which varying parameters would likely sample better the other way, by
+    their shrinkage at the fast fit. Well-determined units (low shrinkage) tie the normal
+    scores to the population values, which NUTS crosses in many small steps; units the data
+    say little about (high shrinkage) make a funnel for the centred values."""
+    from .nuts import _NORMAL_SCALE
+
+    start = getattr(result, "start", None)
+    sh = getattr(start, "shrinkage", {}) or {}
+    cond = getattr(result.objective, "_cond", result.objective)
+    varying = dict(getattr(cond, "varying", ()))
+    if not sh or not varying:
+        return []
+    centred = getattr(getattr(result, "posterior", None), "centred", []) or []
+    names = [n for n, _ in cond.varying]
+    is_centred = {names[k] for k in centred}
+    out = []
+    low = [n for n in names if n not in is_centred and sh.get(n, 1.0) < CENTRED_SHRINKAGE
+           and varying[n].name in _NORMAL_SCALE]  # fmt: skip
+    for c in result.problem._correlations:  # a correlation block goes together
+        if set(c.names) & set(low) and not all(sh.get(a, 1.0) < CENTRED_SHRINKAGE
+                                               and varying[a].name in _NORMAL_SCALE
+                                               for a in c.names):  # fmt: skip
+            low = [n for n in low if n not in c.names]
+    if low:
+        items = ", ".join(f"{n} {100 * sh[n]:.0f} %" for n in low)
+        suggest = ",".join(sorted(is_centred | set(low), key=names.index))
+        out.append(Finding(
+            "centring", "note",
+            f"shrinkage below {100 * CENTRED_SHRINKAGE:.0f} % at the fast fit: {items}. The "
+            "data determine each unit's value well, so NUTS may need fewer steps per draw "
+            "sampling the values themselves than their normal scores.",
+            f"method nuts centred={suggest}",
+            {"shrinkage": {n: sh[n] for n in low}},
+        ))  # fmt: skip
+    high = [n for n in names if n in is_centred and sh.get(n, 0.0) > SHRINKAGE]
+    if high:
+        items = ", ".join(f"{n} {100 * sh[n]:.0f} %" for n in high)
+        out.append(Finding(
+            "centring", "note",
+            f"sampled centred with shrinkage above {100 * SHRINKAGE:.0f} % at the fast fit: "
+            f"{items}. The data say little about each unit's value, which makes a funnel for "
+            "the centred values (divergences, a low ESS of the spread).",
+            "leave " + ", ".join(high) + " out of centred= (sampled from normal scores).",
+            {"shrinkage": {n: sh[n] for n in high}},
+        ))  # fmt: skip
+    return out
 
 
 def failed_text(result) -> str:
