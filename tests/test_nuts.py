@@ -347,6 +347,8 @@ def test_the_nuts_result(sampled, tmp_path):
     # the VPC takes each simulated study from a different draw: wider than at one value
     v = r.vpc(n=100, seed=1).table
     assert np.isfinite(v["sim p50"]).all()
+    nd = r.npde(n=100, seed=1)  # the same draws, one per simulated study
+    assert np.isfinite(nd.table.npde).all() and nd.n == 100
 
 
 @pytest.mark.slow

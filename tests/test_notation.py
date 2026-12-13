@@ -93,6 +93,8 @@ def test_a_fit_reads_every_notation(every):
     r.plot_gof()
     r.plot_individual()
     r.vpc(n=5)
+    nd = r.npde(n=40)  # several links: tests per link and over all
+    assert len(nd.table) == len(TIMES) * 4 * 8 and nd.tests.link.iloc[-1] == "all"
     r.predict(regimen=tq.bolus("A", 5, times=[0]), times=[1, 2])
     back = tq.Model.from_text(r.model().to_text())
     assert {p.name: p.value for p in back.to_ir().params}["k"] == pytest.approx(0.5, rel=1e-4)

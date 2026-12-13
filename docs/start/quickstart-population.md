@@ -177,6 +177,18 @@ The data's 5th, 50th and 95th percentiles over the bands of the same percentiles
 simulated from the fit: new subjects drawn from the estimated distributions, with residual
 error, at the data's doses and times.
 
+```python
+nd = result.npde()      # 1000 simulated studies; each measurement against its own
+nd.plot()
+```
+
+![NPDE](../images/theoph_npde.png)
+
+The normalised prediction distribution errors (NPDE) compare each measurement with the
+simulations of its own design, with no time bins. Under the model they are standard normal.
+Here the mean and variance are right (`nd.tests`), but the tails are heavier than normal, and
+the plot against TIME puts them in the first hours: the misfit is in the absorption phase. See [Results](../guide/results.md#normalised-prediction-distribution-errors-npde).
+
 ## A profile likelihood
 
 ```python

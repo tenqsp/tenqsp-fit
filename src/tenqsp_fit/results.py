@@ -70,9 +70,10 @@ def _xs(result):
 
 
 # ----------------------------------------------------------------------------- tables
-def sdtab(result) -> pd.DataFrame:
+def sdtab(result, npde=None) -> pd.DataFrame:
     """One row per measurement: the unit, TIME, the link (``observe`` line), DV, PRED,
-    IPRED, IWRES, CENS (1 if censored) and LIMIT (its limit, for a censored link)."""
+    IPRED, IWRES, CENS (1 if censored) and LIMIT (its limit, for a censored link); with
+    ``npde`` (the result of ``npde()`` for this fit), also EPRED, pd, npd and npde."""
     cond, x = _cond(result), _xs(result)
     Z = _modes(result)
     ipred = cond._predictions(x, cond._fs(cond._model_params(x, None if Z is None else Z)))
@@ -107,6 +108,12 @@ def sdtab(result) -> pd.DataFrame:
                 )
             )
     out = pd.concat(rows, ignore_index=True)
+    if npde is not None:
+        t = npde.table
+        if len(t) != len(out) or not np.array_equal(t.TIME.to_numpy(), out.TIME.to_numpy()):
+            raise ValueError("sdtab: npde= is the result of npde() for this fit.")
+        for col in ("EPRED", "pd", "npd", "npde"):
+            out[col] = t[col].to_numpy()
     return out.rename(columns={"unit": _unit_column(result)})
 
 
@@ -130,10 +137,10 @@ def patab(result) -> pd.DataFrame:
     return pd.DataFrame(table).rename(columns={"unit": _unit_column(result)})
 
 
-def write_tables(result, folder) -> dict:
+def write_tables(result, folder, npde=None) -> dict:
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    tables = {"sdtab": sdtab(result), "patab": patab(result)}
+    tables = {"sdtab": sdtab(result, npde=npde), "patab": patab(result)}
     for name, df in tables.items():
         df.to_csv(folder / f"{name}.csv", index=False)
     return tables
@@ -444,18 +451,17 @@ def _conditional(result, n, rng):
     return np.tile(x, (n, 1)), centre[None] + np.einsum("uij,nuj->nui", L, E)
 
 
-def simulate_vpc(name, objective, xs, rng, *, bins=None, percentiles=(5, 50, 95),
-                 interval=0.95, log=False, title="visual predictive check",
-                 fig=None, tol=None, by=None, scores=None) -> VPC:  # fmt: skip
-    """The VPC's simulations and plot, one study per row of ``xs`` (the quantities), at the
-    solver tolerances ``tol`` (the fit's by default); ``by``: ``(column, value per data
-    row)``, a row of panels per value. ``scores``: every unit's scores per study ``(n,
-    units, q)``, the data's own units (a conditional VPC); by default new units are drawn."""
+def simulate_studies(name, objective, xs, rng, *, tol=None, scores=None):
+    """Simulate the data once per row of ``xs`` (the quantities) with the same design: the
+    measurements ``{link: (studies, units, measurements)}`` with residual errors from the
+    error model, not floored at censoring limits; which studies ran; how many did not (a
+    study whose model did not run is left out of the measurements). ``scores``: every
+    unit's scores per study ``(n, units, q)``, the data's own units; by default new units
+    are drawn. At the solver tolerances ``tol`` (the fit's by default)."""
     cond = getattr(objective, "_cond", objective)
     tol = cond._tol0 if tol is None else tol
-    strata = _strata(cond, by)  # checked before the simulations
     if any(lk["error"] is None for lk in cond._links):
-        raise NotImplementedError("vpc: a link with a written likelihood cannot be simulated.")
+        raise NotImplementedError(f"{name}: a link with a written likelihood cannot be simulated.")
     n = len(xs)
     n_units = len(cond.units)
     q = getattr(objective, "q", 0)
@@ -488,6 +494,28 @@ def simulate_vpc(name, objective, xs, rng, *, bins=None, percentiles=(5, 50, 95)
     if failed:
         sims = {k: v[ran] for k, v in sims.items()}
         X = X[jnp.asarray(ran)]
+    ys = {}
+    for lk in cond._links:
+        lhs = lk["lhs"]
+        f = sims[lhs]
+        sd = np.asarray(jax.vmap(lambda x, g, lk=lk: cond._sd(lk, x, g))(X, jnp.asarray(f)))
+        ys[lhs] = f + sd * rng.standard_normal(f.shape)
+    return ys, ran, failed
+
+
+def simulate_vpc(name, objective, xs, rng, *, bins=None, percentiles=(5, 50, 95),
+                 interval=0.95, log=False, title="visual predictive check",
+                 fig=None, tol=None, by=None, scores=None) -> VPC:  # fmt: skip
+    """The VPC's simulations and plot, one study per row of ``xs`` (the quantities), at the
+    solver tolerances ``tol`` (the fit's by default); ``by``: ``(column, value per data
+    row)``, a row of panels per value. ``scores``: every unit's scores per study ``(n,
+    units, q)``, the data's own units (a conditional VPC); by default new units are drawn."""
+    cond = getattr(objective, "_cond", objective)
+    strata = _strata(cond, by)  # checked before the simulations
+    sims, ran, failed = simulate_studies(name, objective, xs, rng, tol=tol, scores=scores)
+    n = len(xs)
+    conditional = scores is not None
+    if failed:
         title = f"{title} ({failed} of {n} studies did not run, left out)"
 
     rows = []
@@ -495,9 +523,7 @@ def simulate_vpc(name, objective, xs, rng, *, bins=None, percentiles=(5, 50, 95)
     a = (1 - interval) / 2
     for lk in cond._links:
         lhs = lk["lhs"]
-        f = sims[lhs]  # (n, units, measurements)
-        sd = np.asarray(jax.vmap(lambda x, g, lk=lk: cond._sd(lk, x, g))(X, jnp.asarray(f)))
-        y = f + sd * rng.standard_normal(f.shape)
+        y = sims[lhs].copy()  # (n, units, measurements)
         valid = np.asarray(lk["obs"]) | np.asarray(lk["cens"])
         limit = np.asarray(lk["limit"])
         censored_link = bool(np.asarray(lk["cens"]).any())

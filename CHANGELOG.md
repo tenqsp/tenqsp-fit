@@ -5,6 +5,19 @@ versioning; `0.x` releases may change the API.
 
 ## [Unreleased]
 
+### Added
+- **NPDE.** `result.npde(n=1000, seed=0, blq="cdf")` computes normalised prediction
+  distribution errors as the R package `npde` does: pd from data simulated with the same
+  design and new units, npde after decorrelating each unit's measurements of one output by
+  the inverse Cholesky factor of their simulated covariance, and censored measurements
+  imputed from the simulations (`blq="cdf"`, Nguyen et al. 2017) or left out (`"omit"`).
+  `.table` has unit, TIME, link, DV, PRED, EPRED, pd, npd, npde and CENS per measurement;
+  `.tests` has the mean, variance, normality (Shapiro–Wilk) and global tests per link;
+  `.plot()` draws a QQ plot, a histogram and npde against TIME and PRED.
+  `result.tables(npde=nd)` adds the columns to `sdtab`. It works after every method (after
+  `nuts`, a posterior draw per simulated study). On the same data and simulations it gives
+  the R package's pd exactly and its npde to 1e-12 (`validation/npde`).
+
 ## [0.6.0] — 2026-12-13
 NONMEM data with steady-state doses, resets and model-set infusions; covariates that change
 within a unit; gamma, beta, Box-Cox and Student-t distributions between units; a conditional
