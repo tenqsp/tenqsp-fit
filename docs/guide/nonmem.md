@@ -107,7 +107,8 @@ near zero  kept above 0 by a smooth floor at 1e-6 (the solver's atol): f in conc
 | `$COV` | always run: standard errors with every fit (see below) |
 | `$COV PRINT=E`, the correlation matrix | `result.corr`; its eigenvalues are in the passport |
 | a covariance step that fails, or a skewed interval | `result.profile("CL")`: a profile likelihood interval ([results](results.md#profile-likelihood)) |
-| CWRES, NPDE | not yet: IWRES in `sdtab` and the goodness-of-fit plots, and the VPC |
+| NPDE (`$TABLE NPDE`) | `result.npde()`; `result.tables(npde=...)` adds its columns to `sdtab` |
+| CWRES | not yet: IWRES in `sdtab` and the goodness-of-fit plots, NPDE, and the VPC |
 | `$EST METHOD=SAEM` | `method saem` |
 | `$EST METHOD=IMP EONLY=1` (the exact −2LL) | `result.exact_m2ll()` after `laplace`; `saem` reports it |
 | `$EST METHOD=0` (FO) | not yet: `method laplace` (FOCE-I) |

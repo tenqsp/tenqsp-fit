@@ -690,15 +690,16 @@ class Result:
             )
         return self.objective.individual(self.x, self.modes)
 
-    def tables(self, folder=None) -> dict:
+    def tables(self, folder=None, *, npde=None) -> dict:
         """NONMEM-style tables: ``{"sdtab": per measurement (DV, PRED, IPRED, IWRES,
         censoring), "patab": per unit (scores, values, covariates)}``; with a ``folder``, also
-        written there as CSV."""
+        written there as CSV. ``npde``: the result of ``npde()``, whose EPRED, pd, npd and
+        npde columns are added to sdtab."""
         from . import results
 
         if folder is not None:
-            return results.write_tables(self, folder)
-        return {"sdtab": results.sdtab(self), "patab": results.patab(self)}
+            return results.write_tables(self, folder, npde=npde)
+        return {"sdtab": results.sdtab(self, npde=npde), "patab": results.patab(self)}
 
     def plot_gof(self):
         """Goodness of fit: DV against PRED and IPRED, IWRES against time and IPRED, one row
@@ -731,6 +732,18 @@ class Result:
         return vpc(self, n=n, seed=seed, bins=bins, percentiles=percentiles,
                    interval=interval, log=log, rtol=rtol, atol=atol, by=by,
                    conditional=conditional)  # fmt: skip
+
+    def npde(self, *, n: int = 1000, seed: int = 0, blq: str = "cdf",
+             rtol: float | None = None, atol: float | None = None):  # fmt: skip
+        """Normalised prediction distribution errors, as the R package ``npde`` computes them:
+        the data simulated ``n`` times with new units; each measurement's pd (the fraction of
+        its simulations below it) and npde (the same after decorrelating each unit's
+        measurements), standard normal under the model. ``blq``: censored measurements
+        imputed from the simulations (``"cdf"``) or left out (``"omit"``). Returns an
+        ``NPDE`` (``.table``, ``.tests``, ``.plot()``)."""
+        from .npde import npde
+
+        return npde(self, n=n, seed=seed, blq=blq, rtol=rtol, atol=atol)
 
     def profile(self, name: str, *, points: int | None = None, step: float | None = None,
                 level: float = 0.95, scan: bool | None = None, scan_range=None,

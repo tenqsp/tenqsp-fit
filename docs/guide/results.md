@@ -206,6 +206,7 @@ matplotlib.
 | `result.plot_gof()` | DV against PRED (with varying parameters) and IPRED, with the line of identity; IWRES against TIME and IPRED, with 0 and ±2. One row per link; censored values are crosses at their limit |
 | `result.plot_individual(units=None, ncols=4)` | each unit's measurements with its own curve (solid) and the typical unit's (dashed); `units`, a list of unit ids |
 | `result.vpc()` | the visual predictive check (below) |
+| `result.npde().plot()` | normalised prediction distribution errors: QQ plot, histogram, against TIME and PRED (below) |
 | `result.plot_trace()` | the path of the fit: −2LL and each quantity against the step, one line per start, the best dark; a quantity whose path spans more than a factor 10 is on a log axis |
 | `result.plot_waterfall()` | each start's final −2LL above the best, sorted: a flat step at the bottom shows how many starts reached the best fit, a staircase shows several optima (an example is in the [QSP quickstart](../start/quickstart-qsp.md)) |
 | `result.plot_diagnostics()` | goodness of fit, the VPC and the path of the fit in one figure |
@@ -264,6 +265,66 @@ the title says so. The figure is in the
 ```text
 <VPC: 200 simulations, percentiles [5.0, 50.0, 95.0], 8 bins; .table, .figure>
 ```
+
+### Normalised prediction distribution errors (NPDE)
+
+```python
+nd = result.npde()    # n=1000, seed=0, blq="cdf", rtol=None, atol=None
+nd.table              # per measurement: unit, TIME, link, DV, PRED, EPRED, pd, npd, npde, CENS
+nd.tests              # per link: mean, variance, normality and global tests
+nd.plot()             # QQ plot, histogram, npde against TIME and PRED
+```
+
+NPDE are computed as in the R package `npde` (Brendel et al. 2006, Comets et al. 2008). The
+data are simulated `n` times with the same design and new units, as for the VPC (after
+`method nuts`, each simulated study takes a different posterior draw). For each measurement,
+`pd` is the fraction of its simulated values below it; under the model it is uniform on
+(0, 1), and `npd` = Φ⁻¹(pd) is standard normal. The measurements of one unit are correlated,
+so their npd are too. For `npde`, each unit's measurements of one output are first
+decorrelated with the mean (`EPRED`) and covariance of their simulated values, the same
+transformation applied to the data and to every simulation. Under the model the npde are then
+independent and standard normal, so a QQ plot and tests apply. A fraction of 0 or 1 (the
+measurement beyond every simulation) is set to 1/(2n) or 1 − 1/(2n), which bounds the npde
+at ±3.09 for `n=1000`.
+
+Unlike a VPC, NPDE need no time bins and do not mix dose groups: each measurement is compared
+with the simulations of its own design.
+
+`nd.tests` has the R package's tests that the npde are standard normal: mean 0 (t-test),
+variance 1 (two-sided chi-square), normality (Shapiro–Wilk), and the global test, 3 times
+the smallest of the three p-values. As in the R package, the three p-values are reported
+Bonferroni-adjusted (× 3, at most 1). With several links there is a row set per link and one
+over all. With hundreds of measurements, small departures are significant. Read the tests
+with the plots, which show where the misfit is.
+
+**Censored measurements.** A measurement below its limit has no value to compare. By default
+(`blq="cdf"`, the R package's `cens.method = "cdf"`, Nguyen et al. 2017) its pd is drawn
+uniformly between 0 and the simulated probability of being below the limit, and a value is
+imputed at that quantile of its simulations. Simulated values below the limit are imputed the
+same way before the decorrelation. `blq="omit"` leaves censored measurements out (pd and
+npde are NaN there).
+
+If the simulated values of a unit have no Cholesky factor (simulations far from the data, or
+measurements that repeat each other), its npde are NaN, its npd are kept, and a warning says
+for how many units. `result.tables(npde=nd)` adds the EPRED, pd, npd and npde columns to
+`sdtab` (and `result.tables(folder, npde=nd)` writes them).
+
+For the theophylline fit of the
+[population quickstart](../start/quickstart-population.md#goodness-of-fit-and-the-vpc):
+
+```text
+<NPDE: 132 measurements, 1000 simulations; global test p: conc 1.69e-05; .table, .tests, .plot()>
+   link       test  statistic         p
+0  conc       mean   0.035647  1.000000
+1  conc   variance   0.998316  1.000000
+2  conc  normality   0.932607  0.000017
+3  conc     global        NaN  0.000017
+```
+
+The mean and variance are right; the tails are too heavy, and the plot puts them in the
+first two hours, the absorption phase.
+
+![NPDE of the theophylline fit](../images/theoph_npde.png)
 
 ## Profile likelihood
 
