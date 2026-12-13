@@ -5,6 +5,13 @@ versioning; `0.x` releases may change the API.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-13
+NONMEM data with steady-state doses, resets and model-set infusions; covariates that change
+within a unit; gamma, beta, Box-Cox and Student-t distributions between units; a conditional
+VPC; centred sampling under NUTS; prior predictions for a regimen; and the likelihood
+contract in the passport. SAEM stops exploring sooner where the fit no longer improves
+(the estimates can differ within their uncertainty). Needs TenQSP 0.9.6.
+
 ### Added
 - **Steady-state doses, resets and model-set infusions from the data.** Dose records at
   steady state (`SS` 1 or 2, with `II`), resets (`EVID 3`, and `EVID 4` for a reset and a
