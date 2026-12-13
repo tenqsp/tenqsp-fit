@@ -112,7 +112,7 @@ near zero  kept above 0 by a smooth floor at 1e-6 (the solver's atol): f in conc
 | `$EST METHOD=SAEM` | `method saem` |
 | `$EST METHOD=IMP EONLY=1` (the exact −2LL) | `result.exact_m2ll()` after `laplace`; `saem` reports it |
 | `$EST METHOD=0` (FO) | not yet: `method laplace` (FOCE-I) |
-| `$SIM`, a VPC by PsN | `result.vpc()`, `result.predict(regimen=...)` |
+| `$SIM`, a VPC by PsN | `result.vpc()` (`corrected=True` for `-predcorr`, `by=` and `groups=` for `-stratify_on`, `bins=` for the binning, the fraction below the limit for `-lloq`), `result.predict(regimen=...)` |
 | `$TABLE` (sdtab, patab) | `result.tables()`: `sdtab` and `patab` ([results](results.md)) |
 | EBEs, `ETA` in tables | `result.individual()`: each unit's scores `z(CL)` (= ETA / its SD) and values |
 | PsN's `sse`, bootstrap | not yet |
