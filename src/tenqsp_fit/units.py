@@ -108,12 +108,15 @@ class Unit:
     __hash__ = None
 
     def __repr__(self) -> str:
-        n = len(events(self.scenario))
+        evs = events(self.scenario)
+        n = sum(e["kind"] != "reset" for e in evs)
+        resets = len(evs) - n
         obs = ", ".join(f"{k} {len(v.times)}" for k, v in self.observations.items())
         occ = f"; {len(self.occasions)} occasions" if len(self.occasions) > 1 else ""
         tv = f"; {', '.join(self.changes)} changing" if self.changes else ""
+        rs = f", {resets} reset{'s' * (resets != 1)}" if resets else ""
         return (
-            f"<unit {self.id}: {n} dose{'s' * (n != 1)}, {len(self.scenario.times)} times; "
+            f"<unit {self.id}: {n} dose{'s' * (n != 1)}{rs}, {len(self.scenario.times)} times; "
             f"{obs}{occ}{tv}>"
         )
 
@@ -306,14 +309,6 @@ def row_problems(df: pd.DataFrame, unit: str | None, add, origin, censored=None)
         bad = np.flatnonzero(~evid.isin([0, 1, 2, 3, 4]).to_numpy() & df["EVID"].notna())
         if len(bad):
             add(origin, f"EVID is 0, 1, 2, 3 or 4; {rows_text(bad)} {_have(bad)} other values.")
-        resets = np.flatnonzero(evid.isin([3, 4]).to_numpy())
-        if len(resets):
-            add(
-                origin,
-                f"EVID 3 or 4 (a reset) on {rows_text(resets)}: resets are not supported yet. "
-                "Split the unit at the reset into two units (a new ID for each period), or give "
-                "the dosing history before it.",
-            )
         amt = pd.to_numeric(df["AMT"], errors="coerce").fillna(0) if "AMT" in cols else None
         if amt is not None:
             r = np.flatnonzero(((evid == 0) & (amt != 0)).to_numpy())
@@ -347,25 +342,6 @@ def row_problems(df: pd.DataFrame, unit: str | None, add, origin, censored=None)
                     "is written as the limit, with a censor line (censor <observable> below "
                     "LLOQ).",
                 )
-    if "SS" in cols:
-        ss = pd.to_numeric(df["SS"], errors="coerce").fillna(0)
-        r = np.flatnonzero((ss != 0).to_numpy() & dose)
-        if len(r):
-            add(
-                origin,
-                f"steady-state doses (SS) on {rows_text(r)} are not supported yet. Give the "
-                "dosing history explicitly (ADDL and II before the first measurement), or start "
-                "from a pre-run.",
-            )
-    if "RATE" in cols:
-        rate = pd.to_numeric(df["RATE"], errors="coerce").fillna(0)
-        r = np.flatnonzero((rate < 0).to_numpy() & dose)
-        if len(r):
-            add(
-                origin,
-                f"RATE -1 or -2 (a rate or duration set by the model) on {rows_text(r)} is not "
-                "supported yet. Give the rate (RATE) or the duration (DUR) in the data.",
-            )
     # times go forward within a unit, in the order of the file
     groups = (
         df.groupby(df[unit], sort=False).indices if unit in cols else {None: np.arange(len(df))}
@@ -535,6 +511,7 @@ class Plan:
     covariates: list  # data columns the fit's formulas use
     reads: dict  # observable -> compartments it reads directly
     occasion: str | None = None  # the occasion column
+    set_by: dict | None = None  # "duration"/"rate" -> places where the model sets it
 
 
 def build(df: pd.DataFrame, plan: Plan, add, origin_of) -> list[Unit]:
@@ -626,6 +603,8 @@ def _regimens(df, keys, order, plan, add, origin_of) -> dict:
                     out[k] = out[k] + reg if k in out else reg
         return out
     rows = D.dose_rows(df)
+    if "EVID" in df.columns:  # a reset without a dose (EVID 3) goes to TenQSP's reader too
+        rows = rows | (pd.to_numeric(df["EVID"], errors="coerce") == 3).to_numpy()
     if not rows.any():
         return {}
     table = df.loc[rows, [c for c in _DOSE_COLUMNS if c in df.columns]].copy()
@@ -637,10 +616,33 @@ def _regimens(df, keys, order, plan, add, origin_of) -> dict:
         table["CMT"] = df.loc[rows, "CMT"].map(plain_id).to_numpy()
         targets = d.cmt
     try:
-        return {plain_id(k): r for k, r in tq.regimens_from_table(table, targets=targets).items()}
+        out = {plain_id(k): r for k, r in tq.regimens_from_table(table, targets=targets).items()}
     except ValueError as e:  # TenQSP refuses a record: say so, do not read it differently
         add(origin_of("doses"), f"TenQSP cannot read the dose records: {e}")
         return {}
+    _model_set_problems(df, rows, table, plan, add, origin_of)
+    return out
+
+
+def _model_set_problems(df, rows, table, plan, add, origin_of) -> None:
+    """RATE -1 (-2) needs the model to set the infusion rate (duration) into that place, as
+    NONMEM needs R1 (D1) in $PK; said here rather than when the fit first runs."""
+    if "RATE" not in table.columns or plan.set_by is None:
+        return
+    rate = pd.to_numeric(table["RATE"], errors="coerce").to_numpy()
+    where = np.flatnonzero(rows)
+    for code, word, example in ((-2, "duration", "D1"), (-1, "rate", "R1")):
+        for target in pd.unique(table["CMT"][rate == code]):
+            if not isinstance(target, str) or target in plan.set_by[word]:
+                continue  # a number without a mapping is TenQSP's message above
+            r = where[(rate == code) & (table["CMT"] == target).to_numpy()]
+            add(
+                origin_of("doses"),
+                f"{rows_text(r)}: RATE {code} (the infusion {word} set by the model) into "
+                f"{target}, but the model sets no {word} there. Add '{word} {target} = "
+                f"{example}' to the model, with {example} a parameter, as NONMEM needs "
+                f"{example} in $PK; or give the {word} in the data.",
+            )
 
 
 def _dose_time_problems(df, u: Unit, in_unit, time, plan, add, origin_of) -> None:

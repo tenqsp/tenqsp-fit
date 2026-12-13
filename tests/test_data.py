@@ -153,15 +153,37 @@ def test_unsorted_times():
     assert "times go back on row 4 " in problems(problem(df))
 
 
-def test_refused_records_name_their_rows_and_a_fix():
-    df = nonmem(n=2).assign(SS=0, RATE=0)
-    df.loc[0, "SS"] = 1
-    df.loc[5, "RATE"] = -2
-    df.loc[3, "EVID"] = 4
-    msg = problems(problem(df))
-    assert "steady-state doses (SS) on row 1 are not supported yet" in msg
-    assert "RATE -1 or -2 (a rate or duration set by the model) on row 6" in msg
-    assert "EVID 3 or 4 (a reset) on row 4" in msg
+def test_steady_state_resets_and_model_set_rates_are_read():
+    """SS, EVID 3 and 4 and RATE -2 go to TenQSP's dose reader as NONMEM reads them, and
+    table() writes them back as records that read the same."""
+    df = nonmem(n=3).assign(SS=0, II=0.0)
+    df.loc[0, ["SS", "II"]] = [1, 12.0]  # unit 1: at steady state, every 12
+    df.loc[5, "EVID"] = 4  # unit 2: a reset and a dose
+    reset = dict(ID=3, TIME=1.5, AMT=np.nan, DV=np.nan, EVID=3, CMT=1, WT=90, SS=0, II=0.0)
+    df = pd.concat([df.iloc[:12], pd.DataFrame([reset]), df.iloc[12:]], ignore_index=True)
+    p = problem(df)
+    u1, u2, u3 = p.units()
+    assert u1.scenario.regimen.to_list()[0]["steady"] == "replace"
+    assert u1.scenario.regimen.to_list()[0]["interval"] == 12.0
+    assert repr(u2).startswith("<unit 2: 1 dose, 1 reset,")
+    assert [e["kind"] for e in u3.scenario.regimen.to_list()] == ["bolus", "reset"]
+    t = p.table()
+    assert t.loc[0, ["SS", "II"]].tolist() == [1.0, 12.0]
+    assert (t["EVID"] == 3).sum() == 2
+    q = problem(t.assign(CMT=t["CMT"].replace({"depot": 1})))
+    assert [u.scenario.regimen for u in q.units()] == [u.scenario.regimen for u in p.units()]
+
+
+def test_model_set_duration_needs_the_model_line():
+    df = nonmem(n=2).assign(RATE=-2.0)
+    msg = problems(problem(df, doses={"into": "C"}, model=IV))
+    assert "rows 1 and 6: RATE -2 (the infusion duration set by the model) into C" in msg
+    assert "Add 'duration C = D1' to the model" in msg
+    model = IV.replace("observable", "param D1=1\nduration C = D1\nobservable")
+    p = problem(df, doses={"into": "C"}, model=model)
+    (e,) = p.units()[0].scenario.regimen.to_list()
+    assert e["model"] == "duration" and e["total"] == 5.0
+    assert p.table().loc[0, "RATE"] == -2.0
 
 
 def test_inconsistent_evid_mdv_amt_dv():
@@ -542,3 +564,32 @@ def test_a_model_reading_a_field_at_a_boundary_can_be_fitted():
     with pytest.raises(ValueError, match=r"a formula of the model \(S = P\(w=1\)\)"):
         p2 = tf.Problem(m)
         p2.estimate("S", 1.0)
+
+
+def test_fit_reads_steady_state_and_resets_as_tenqsp_simulates_them():
+    """Values from a TenQSP run of a dose at steady state, a reset and a new dose are fitted
+    back to the parameters that made them (method optimize, all three model parameters)."""
+    m = tq.Model.from_text(PK)
+    reg = (tq.bolus("depot", 5.0, start=0, every=12, steady=True) + tq.reset(at=24)
+           + tq.bolus("depot", 3.0, times=[24]))  # fmt: skip
+    times = (1.0, 4.0, 11.0, 25.0, 28.0, 36.0)
+    conc = np.asarray(m.simulate(tq.Scenario(regimen=reg, times=times))["conc"]).ravel()
+    df = pd.DataFrame(
+        [dict(ID=1, TIME=0.0, AMT=5.0, DV=np.nan, EVID=1, CMT=1, SS=1, II=12.0),
+         dict(ID=1, TIME=24.0, AMT=3.0, DV=np.nan, EVID=4, CMT=1, SS=0, II=0.0)]
+        + [dict(ID=1, TIME=t, AMT=np.nan, DV=c, EVID=0, CMT=2, SS=0, II=0.0)
+           for t, c in zip(times, conc, strict=True)]
+    ).sort_values("TIME", kind="stable")  # fmt: skip
+    p = tf.Problem(m)
+    p.data(df)
+    p.unit("ID")
+    p.doses(cmt={1: "depot"})
+    p.observe("conc", "DV")
+    p.estimate("ka", 1.0)
+    p.estimate("CL", 0.05)
+    p.estimate("ke", 0.1)
+    p.error("conc", tf.additive(tf.fix(1e-3)))
+    p.method("optimize")
+    r = tf.fit(p, progress="none")
+    for k, v in (("ka", 1.6), ("CL", 0.04), ("ke", 0.086)):
+        assert r.estimates[k] == pytest.approx(v, rel=1e-3)
