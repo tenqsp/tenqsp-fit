@@ -150,8 +150,10 @@ def _test(r: np.ndarray, units: np.ndarray):
     m = float(r.mean())
     s = np.bincount(inv, weights=r - m)
     se = float(np.sqrt(g / (g - 1) * np.sum(s**2)) / n)
-    if se <= 0:
-        return None
+    if se <= 1e-12 * max(1.0, float(np.abs(r).max())):
+        # every unit has the same residual (say, observations of 0 under a lag): the mean
+        # is certain, a misfit unless it is 0
+        return n, g, m, 0.0, 0.0 if abs(m) > 1e-12 else 1.0
     p = float(2 * stats.t.sf(abs(m) / se, g - 1))
     return n, g, m, se, p
 

@@ -123,6 +123,11 @@ def test_a_units_measurements_count_once():
     assert four[2] == pytest.approx(one[2])
     assert four[3] == pytest.approx(one[3])
     assert _test(r[:4], np.zeros(4)) is None  # one unit: not tested
+    # the same residual in every unit, up to rounding or exactly: a certain misfit
+    for same in (np.full(10, -1 / 0.15), -1 / 0.15 + 1e-16 * np.arange(10)):
+        n, g, m, se, p = _test(same, np.arange(10))
+        assert se == 0.0 and p == 0.0
+    assert _test(np.zeros(10), np.arange(10))[4] == 1.0
 
 
 def test_spread_by_chi_square():
