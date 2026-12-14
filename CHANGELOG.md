@@ -6,6 +6,17 @@ versioning; `0.x` releases may change the API.
 ## [Unreleased]
 
 ### Added
+- **Residual patterns in the doctor.** Every fit's doctor now groups the residuals by time,
+  time after dose, the prediction, the dose (and time within each dose level, against the
+  other doses), the link and the covariates, including data columns the model does not use,
+  and the units' normal scores by covariate. A group whose mean is more than 0.5 SD from 0
+  with a Holm-corrected p-value below 0.05 (a t-test clustered by unit) is a warning; for
+  time and the prediction the spread is tested too (an SD beyond 1.5 or below 1/1.5). The
+  residuals are IWRES without parameters varying between units, npd from 200 simulations
+  with them (IWRES under `options checks=quick`). What to do is worked out from the fit: for
+  a misfit in time, the phase of the predictions and the parameters the predictions there
+  depend on most (their elasticities), compared with the other measurements.
+  `result.patterns(by=, bins=, residual=)` returns the table, the data and a plot.
 - **Prediction-corrected VPC.** `result.vpc(corrected=True)` scales each measurement and
   simulated value by the bin's median PRED over its own PRED (Bergstrand et al. 2011; added
   instead of multiplied on a link observed on a log scale), as PsN's `-predcorr` and the R
