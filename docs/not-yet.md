@@ -37,7 +37,7 @@ something else.
 | Not yet | Instead, for now |
 |---|---|
 | CWRES | IWRES, NPDE (`result.npde()`) and the VPC (`result.vpc()`) |
-| a prediction-corrected or stratified VPC | the VPC over time |
+| a variability-corrected VPC (PsN's `-varcorr`) | the prediction-corrected VPC (`result.vpc(corrected=True)`) |
 | a VPC of a link with a written likelihood | — |
 | ArviZ data after `optimize` and `laplace` | `result.table()`, `result.cov`, `result.corr`; `result.to_arviz()` after `nuts` |
 | the expected standard errors of a planned design, and comparing designs | simulate the design (`result.predict`, or TenQSP) and fit the simulated data |

@@ -715,23 +715,27 @@ class Result:
 
         return plot_individual(self, units, ncols=ncols)
 
-    def vpc(self, *, n: int = 200, seed: int = 0, bins: int | None = None,
+    def vpc(self, *, n: int = 200, seed: int = 0, bins=None,
             percentiles=(5, 50, 95), interval: float = 0.95, log: bool = False,
-            rtol: float | None = None, atol: float | None = None,
-            by: str | None = None, conditional: bool = False):  # fmt: skip
+            rtol: float | None = None, atol: float | None = None, by=None,
+            groups: int | None = None, corrected: bool = False, blq: bool | None = None,
+            conditional: bool = False):  # fmt: skip
         """Visual predictive check: the data simulated ``n`` times from the fit with the
         same design (new units each time; ``conditional=True``: the data's own units, each
         with its parameters drawn given its data); the data's percentiles over time against the
-        simulated ones' ``interval``. The simulations run at the fit's solver tolerances
-        unless ``rtol``/``atol`` say otherwise (a fit's tolerances may be far tighter than a
-        VPC needs, and then dominate its time). ``by``: a data column (a dose group): one row
-        of panels per value, each with its own bins and percentiles. Returns a ``VPC``
-        (``.table``, ``.figure``)."""
+        simulated ones' ``interval``. ``corrected=True``: prediction-corrected (each value
+        scaled by the bin's median PRED over its own PRED). ``by``: a data column, a list of
+        columns or ``{column: cut points}`` (``groups``: equal-count groups of a continuous
+        column): one row of panels per stratum, each with its own bins and percentiles.
+        ``bins``: a number, ``"distinct"`` or the bin edges. A censored link gets a panel of
+        the fraction below the limit (``blq=False``: not), and percentiles below the limit
+        are not drawn. The simulations run at the fit's solver tolerances unless
+        ``rtol``/``atol`` say otherwise. Returns a ``VPC`` (``.table``, ``.figure``)."""
         from .results import vpc
 
         return vpc(self, n=n, seed=seed, bins=bins, percentiles=percentiles,
-                   interval=interval, log=log, rtol=rtol, atol=atol, by=by,
-                   conditional=conditional)  # fmt: skip
+                   interval=interval, log=log, rtol=rtol, atol=atol, by=by, groups=groups,
+                   corrected=corrected, blq=blq, conditional=conditional)  # fmt: skip
 
     def npde(self, *, n: int = 1000, seed: int = 0, blq: str = "cdf",
              rtol: float | None = None, atol: float | None = None):  # fmt: skip

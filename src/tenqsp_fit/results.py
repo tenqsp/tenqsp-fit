@@ -26,9 +26,11 @@ import hashlib
 import json
 import math
 import platform
+import re
 import sys
 import threading
 import time
+import warnings
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -302,8 +304,9 @@ def plot_diagnostics(result):
 # ----------------------------------------------------------------------------- VPC
 @dataclasses.dataclass
 class VPC:
-    """A visual predictive check: ``table`` (per link and time bin: the data's percentiles
-    and the simulated ones, median and interval over the simulations), ``figure``."""
+    """A visual predictive check: ``table`` (per link, stratum and time bin: the data's
+    percentiles and the simulated ones, median and interval over the simulations; for a
+    censored link, the fraction below the limit), ``figure``."""
 
     table: pd.DataFrame
     figure: object
@@ -313,9 +316,12 @@ class VPC:
     failed: int = 0  # simulated studies whose model did not run, left out
     ran: np.ndarray | None = None
     conditional: bool = False  # each unit's own parameters (True) or new units (False)
+    corrected: bool = False  # prediction-corrected
 
     def __repr__(self) -> str:
         what = "conditional VPC" if self.conditional else "VPC"
+        if self.corrected:
+            what = "prediction-corrected " + what
         if self.draws is not None:
             what = "prior predictive check"
         more = ", .draws" if self.draws is not None else ""
@@ -324,21 +330,44 @@ class VPC:
                 f"{len(self.table)} bins; .table, .figure{more}>")  # fmt: skip
 
 
-def _bins(t: np.ndarray, n_bins: int | None):
-    """Time bins: the distinct times when there are few (a designed study), else bins with
-    equal numbers of measurements."""
+def _bins(t: np.ndarray, bins):
+    """Time bins ``(which bin each time is in, number of bins)``. ``None``: the distinct
+    times when there are 12 or fewer (a designed study), else 8 bins with equal numbers of
+    measurements; a number: that many equal-count bins; ``"distinct"``: each distinct time
+    its own bin; a list: the bin edges (a time on an edge is in the bin above it; times
+    outside the edges in the first or last bin)."""
     distinct = np.unique(t)
-    if n_bins is None and len(distinct) <= 12:
+    if isinstance(bins, str):
         return np.searchsorted(distinct, t), len(distinct)
-    n_bins = n_bins or 8
-    edges = np.unique(np.quantile(t, np.linspace(0, 1, n_bins + 1)))
+    if bins is None and len(distinct) <= 12:
+        return np.searchsorted(distinct, t), len(distinct)
+    if bins is None or isinstance(bins, (int, np.integer)):
+        edges = np.unique(np.quantile(t, np.linspace(0, 1, (bins or 8) + 1)))
+    else:
+        edges = np.asarray(bins, float)
+    if len(edges) < 2:
+        return np.zeros(len(t), int), 1
     which = np.clip(np.searchsorted(edges, t, side="right") - 1, 0, len(edges) - 2)
     return which, len(edges) - 1
 
 
-def vpc(result, *, n: int = 200, seed: int = 0, bins: int | None = None,
+def _check_bins(bins):
+    if bins is None or (isinstance(bins, str) and bins == "distinct"):
+        return bins
+    if isinstance(bins, (int, np.integer)) and not isinstance(bins, bool) and bins >= 1:
+        return int(bins)
+    if isinstance(bins, (list, tuple, np.ndarray)) and not isinstance(bins, str):
+        e = np.asarray(bins, float)
+        if e.ndim == 1 and len(e) >= 2 and np.all(np.isfinite(e)) and np.all(np.diff(e) > 0):
+            return e
+    raise ValueError(f"vpc: bins is a number of bins, \"distinct\", or increasing bin edges "
+                     f"(two at least), got {bins!r}.")  # fmt: skip
+
+
+def vpc(result, *, n: int = 200, seed: int = 0, bins=None,
         percentiles=(5, 50, 95), interval: float = 0.95, log: bool = False,
-        rtol: float | None = None, atol: float | None = None, by: str | None = None,
+        rtol: float | None = None, atol: float | None = None, by=None,
+        groups: int | None = None, corrected: bool = False, blq: bool | None = None,
         conditional: bool = False, fig=None) -> VPC:  # fmt: skip
     """Simulate the data ``n`` times from the fit (new units each time: scores drawn from
     their distribution and correlation; residual errors from the error model; the same
@@ -354,9 +383,25 @@ def vpc(result, *, n: int = 200, seed: int = 0, bins: int | None = None,
     for a unit with few measurements. This checks the structural and error models given the
     units; the default (new units) also checks their distribution.
 
-    ``by``: a column of the data (a dose group, a study): one row of panels per value, each
-    with its own time bins and percentiles, read from each measurement's row (12 values at
-    most).
+    ``corrected=True``: prediction-corrected (Bergstrand et al. 2011, as PsN and the R
+    package vpc): each measurement and simulated value is scaled by PRED_bin / PRED, PRED the
+    typical unit's prediction at the estimates and PRED_bin its median in the bin (on a link
+    observed on a log scale, ``log(...)`` or ``log10(...)``, PRED_bin - PRED is added
+    instead). A value whose PRED is 0 is left as it is.
+
+    ``by``: a column of the data (a dose group, a study), a list of columns (every
+    combination), or ``{column: cut points}``; ``groups``: a continuous column cut into that
+    many groups with equal numbers of measurements. One row of panels per stratum, each with
+    its own time bins and percentiles, read from each measurement's row (12 strata at most).
+
+    ``bins``: see ``_bins`` (a number, ``"distinct"``, or the bin edges).
+
+    A censored link (``censor``) is drawn as PsN and the R package vpc draw it: a data or
+    simulated percentile that falls below the limit is not drawn (it is not known), and
+    (``blq``, on by default for a censored link) a second panel shows the fraction of
+    measurements below the limit per bin, the data's against the simulated interval. With
+    prediction correction, a value is below its limit before the correction and is not
+    corrected.
 
     The simulations run at the fit's solver tolerances (``options rtol``, ``atol``) unless
     ``rtol``/``atol`` say otherwise. Tolerances set tight for the last digits of -2LL can make
@@ -366,37 +411,83 @@ def vpc(result, *, n: int = 200, seed: int = 0, bins: int | None = None,
     rng = np.random.default_rng(seed)
     tol = _vpc_tol(result.objective, rtol, atol)
     title = "visual predictive check"
-    if not isinstance(conditional, bool):
-        raise ValueError(f"vpc: conditional is True or False, got {conditional!r}.")
+    for key, v in (("conditional", conditional), ("corrected", corrected)):
+        if not isinstance(v, bool):
+            raise ValueError(f"vpc: {key} is True or False, got {v!r}.")
+    if blq is not None and not isinstance(blq, bool):
+        raise ValueError(f"vpc: blq is True, False or None (on for a censored link), got {blq!r}.")
+    bins = _check_bins(bins)
+    by = _by_column(result.problem, by, groups)
+    pred = None
+    if corrected:
+        cond, x = _cond(result), _xs(result)
+        pred = jax.tree.map(np.asarray, cond._predictions(x, cond._fs(cond._model_params(x, None))))
     if conditional:
         xs, Zs = _conditional(result, n, rng)
         title = "conditional VPC (each unit's own parameters)"
     else:
         xs, Zs = _vpc_xs(result, n, rng), None
+    if corrected:
+        title = "prediction-corrected " + title
     if rtol is not None or atol is not None:
         title += " (solver " + ", ".join(f"{k} {float(v):g}" for k, v in tol.items()) + ")"
-    by = _by_column(result.problem, by)
     return simulate_vpc(result.problem.name, result.objective, xs, rng, bins=bins,
                         percentiles=percentiles, interval=interval, log=log, title=title,
-                        fig=fig, tol=tol, by=by, scores=Zs)  # fmt: skip
+                        fig=fig, tol=tol, by=by, scores=Zs, pred=pred, blq=blq)  # fmt: skip
 
 
-MAX_STRATA = 12  # the most values a VPC's ``by`` column may have
+MAX_STRATA = 12  # the most strata a VPC's ``by`` may give
 
 
-def _by_column(problem, by):
-    """``(name, values)``: the data column a VPC is stratified by, one value per data row;
-    None without ``by``."""
+def _by_column(problem, by, groups=None):
+    """The data columns a VPC is stratified by: a list of ``(name, value per data row, cut)``
+    with ``cut`` None (each value a stratum), a number of groups, or the cut points; None
+    without ``by``."""
     if by is None:
+        if groups is not None:
+            raise ValueError("vpc: groups= cuts the column given by by=; give by= as well.")
         return None
     from .errors import nearest
 
+    if groups is not None and (isinstance(groups, bool) or not isinstance(groups, int)
+                               or groups < 2):  # fmt: skip
+        raise ValueError(f"vpc: groups is a whole number of groups, 2 at least, got {groups!r}.")
     df = problem._data.table
-    if not isinstance(by, str) or by not in df.columns:
-        raise ValueError(f"vpc: by= names a column of the data, got {by!r}."
-                         f"{nearest(str(by), map(str, df.columns))} Columns: "
-                         f"{', '.join(map(str, df.columns))}.")  # fmt: skip
-    return by, df[by].to_numpy()
+    if isinstance(by, dict):
+        if groups is not None:
+            raise ValueError("vpc: give the cut points in by={column: [...]} or groups=, "
+                             "not both.")  # fmt: skip
+        items = list(by.items())
+    elif isinstance(by, (list, tuple)):
+        items = [(c, groups) for c in by]
+    else:
+        items = [(by, groups)]
+    if not items or len({c for c, _ in items}) < len(items):
+        raise ValueError(f"vpc: by= names columns of the data, each once, got {by!r}.")
+    out = []
+    for column, cut in items:
+        if not isinstance(column, str) or column not in df.columns:
+            raise ValueError(f"vpc: by= names a column of the data, got {column!r}."
+                             f"{nearest(str(column), map(str, df.columns))} Columns: "
+                             f"{', '.join(map(str, df.columns))}.")  # fmt: skip
+        values = df[column].to_numpy()
+        if cut is not None:
+            if isinstance(cut, int) and not isinstance(cut, bool) and cut >= 2:
+                pass
+            elif isinstance(cut, (list, tuple, np.ndarray)) and len(cut) >= 1:
+                cut = np.asarray(cut, float)
+                if not (np.all(np.isfinite(cut)) and np.all(np.diff(cut) > 0)):
+                    raise ValueError(f"vpc: the cut points of {column} are increasing "
+                                     f"numbers, got {list(cut)}.")  # fmt: skip
+            else:
+                raise ValueError(f"vpc: by={{{column!r}: ...}} takes cut points (a list) or a "
+                                 f"number of groups, got {cut!r}.")  # fmt: skip
+            if not pd.api.types.is_numeric_dtype(df[column]):
+                raise ValueError(f"vpc: {column} is not a column of numbers; it cannot be cut "
+                                 "into groups (stratify by its values: by= without cut "
+                                 "points).")  # fmt: skip
+        out.append((column, values, cut))
+    return out
 
 
 def _vpc_tol(objective, rtol, atol) -> dict:
@@ -503,13 +594,37 @@ def simulate_studies(name, objective, xs, rng, *, tol=None, scores=None):
     return ys, ran, failed
 
 
+def _log_scale(lhs: str) -> bool:
+    """A link observed on a log scale (``log(conc)``, ``log10(bact)``)."""
+    return re.match(r"\s*(log|log10|log2|ln)\s*\(", lhs) is not None
+
+
+def _quantile_cens(x, q, axis=-1):
+    """Percentiles ``q`` (0-100) along ``axis`` as R's ``quantile`` (type 7), with values below
+    a limit given as -inf: a percentile among them stays -inf (as the R package vpc's
+    ``quantile_cens_inf``). A list ``q`` gives its percentiles along the first axis."""
+    x = np.moveaxis(np.sort(np.asarray(x, float), axis=axis), axis, -1)
+    m = x.shape[-1]
+    out = []
+    for p in np.atleast_1d(q):
+        idx = (m - 1) * float(p) / 100.0
+        lo = int(np.floor(idx))
+        hi = min(lo + 1, m - 1)
+        h = idx - lo
+        xl, xh = x[..., lo], x[..., hi]
+        out.append(xl if h == 0 else np.where(xh == xl, xl, (1 - h) * xl + h * xh))
+    return out[0] if np.ndim(q) == 0 else np.stack(out)
+
+
 def simulate_vpc(name, objective, xs, rng, *, bins=None, percentiles=(5, 50, 95),
                  interval=0.95, log=False, title="visual predictive check",
-                 fig=None, tol=None, by=None, scores=None) -> VPC:  # fmt: skip
+                 fig=None, tol=None, by=None, scores=None, pred=None, blq=None) -> VPC:  # fmt: skip
     """The VPC's simulations and plot, one study per row of ``xs`` (the quantities), at the
-    solver tolerances ``tol`` (the fit's by default); ``by``: ``(column, value per data
-    row)``, a row of panels per value. ``scores``: every unit's scores per study ``(n,
-    units, q)``, the data's own units (a conditional VPC); by default new units are drawn."""
+    solver tolerances ``tol`` (the fit's by default); ``by``: from ``_by_column``, a row of
+    panels per stratum. ``scores``: every unit's scores per study ``(n, units, q)``, the
+    data's own units (a conditional VPC); by default new units are drawn. ``pred``: the
+    typical unit's predictions ``{link: (units, measurements)}``, for a prediction-corrected
+    VPC. ``blq``: the panel of the fraction below the limit (None: for a censored link)."""
     cond = getattr(objective, "_cond", objective)
     strata = _strata(cond, by)  # checked before the simulations
     sims, ran, failed = simulate_studies(name, objective, xs, rng, tol=tol, scores=scores)
@@ -518,66 +633,168 @@ def simulate_vpc(name, objective, xs, rng, *, bins=None, percentiles=(5, 50, 95)
     if failed:
         title = f"{title} ({failed} of {n} studies did not run, left out)"
 
-    rows = []
+    rows, points = [], {}
     ptiles = tuple(float(p) for p in percentiles)
     a = (1 - interval) / 2
+    blq_links, limits = [], {}
     for lk in cond._links:
         lhs = lk["lhs"]
-        y = sims[lhs].copy()  # (n, units, measurements)
+        y = sims[lhs]  # (n, units, measurements), not floored at the limits
         valid = np.asarray(lk["obs"]) | np.asarray(lk["cens"])
-        limit = np.asarray(lk["limit"])
-        censored_link = bool(np.asarray(lk["cens"]).any())
-        obs_v = np.where(np.asarray(lk["cens"]), limit, np.asarray(lk["dv"]))
-        times = np.zeros_like(obs_v)
+        cens = np.asarray(lk["cens"])
+        times = np.zeros(valid.shape)
+        limit = np.full(valid.shape, np.nan)
         for i, u in enumerate(cond._units):
             o = u.observations.get(lhs)
             if o is not None:
                 times[i, : len(o.times)] = o.times
-                if censored_link and o.below is not None:
-                    lim = np.asarray(o.below, float)  # NaN where a row has no limit
-                    part = y[:, i, : len(lim)]
-                    y[:, i, : len(lim)] = np.where(np.isfinite(lim), np.maximum(part, lim), part)
+                if o.below is not None:
+                    limit[i, : len(o.times)] = o.below  # NaN where a row has no limit
+        censored_link = bool(cens.any())
+        with np.errstate(invalid="ignore"):
+            below = y < limit[None]  # NaN limit: never below
+        obs_v = np.where(cens, -np.inf, np.asarray(lk["dv"]))
+        if pred is not None and censored_link:
+            y = np.where(below, -np.inf, y)  # censored before the correction, not corrected
+        show_blq = censored_link and blq is not False
+        if show_blq:
+            blq_links.append(lhs)
+        if censored_link and pred is None:  # drawn as a line; corrected, it is not one
+            limits[lhs] = np.unique(limit[cens & np.isfinite(limit)])
         groups = [(None, valid)]
         if strata is not None:
-            column, of_link, levels = strata
+            columns, of_link, levels, _ = strata
             g_of = of_link[lhs]
-            groups = [(g, valid & (g_of == g)) for g in levels]
+            groups = [(g, valid & np.frompyfunc(lambda x, g=g: x == g, 1, 1)(g_of).astype(bool))
+                      for g in levels]  # fmt: skip
         for g, in_g in groups:
             if not in_g.any():
                 continue
             t, v = times[in_g], obs_v[in_g]
             ys = y[:, in_g]  # (n, measurements)
             which, nb = _bins(t, bins)
+            if pred is not None:
+                pr = np.asarray(pred[lhs])[in_g]
+                v, ys = v.copy(), ys.copy()
+                for b in range(nb):
+                    sel = which == b
+                    pb = np.median(pr[sel]) if sel.any() else np.nan
+                    for arr in (v[None], ys):
+                        part = arr[:, sel]
+                        ok = np.isfinite(part) & (pr[sel] != 0)[None]
+                        with np.errstate(divide="ignore", invalid="ignore"):
+                            new = (part + (pb - pr[sel]) if _log_scale(lhs)
+                                   else part * pb / pr[sel])  # fmt: skip
+                        arr[:, sel] = np.where(ok, new, part)
+                # a corrected value that is no longer finite (PRED 0 in a bin) is left out
+                v = np.where(np.isfinite(v) | np.isneginf(obs_v[in_g]), v, np.nan)
+                ys = np.where(np.isfinite(ys) | np.isneginf(y[:, in_g]), ys, np.nan)
+            points[(lhs, g)] = (t[np.isfinite(v)], v[np.isfinite(v)])
             for b in range(nb):
                 sel = which == b
                 if not sel.any():
                     continue
                 row = {"link": lhs}
                 if strata is not None:
-                    row[column] = g
+                    row.update(dict(zip(columns, g, strict=True)))
                 row.update({"bin": b + 1, "time": float(np.median(t[sel])),
                             "n": int(sel.sum())})  # fmt: skip
-                sim_p = np.percentile(ys[:, sel], ptiles, axis=1)  # (percentiles, n)
+                vb = v[sel]
+                vb = vb[~np.isnan(vb)]
+                sb = ys[:, sel]
+                obs_p = (_quantile_cens(vb, ptiles) if len(vb)
+                         else np.full(len(ptiles), np.nan))  # fmt: skip
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", RuntimeWarning)  # a study with no values
+                    sim_p = np.stack([_nan_quantile_cens(sb, p) for p in ptiles])  # (P, n)
                 for j, p in enumerate(ptiles):
                     tag = f"p{p:g}"
-                    row[f"obs {tag}"] = float(np.percentile(v[sel], p))
-                    row[f"sim {tag}"] = float(np.median(sim_p[j]))
-                    row[f"sim {tag} lo"] = float(np.quantile(sim_p[j], a))
-                    row[f"sim {tag} hi"] = float(np.quantile(sim_p[j], 1 - a))
+                    row[f"obs {tag}"] = _finite(obs_p[j])
+                    q3 = _quantile_cens(sim_p[j][~np.isnan(sim_p[j])],
+                                        [50.0, 100 * a, 100 * (1 - a)])  # fmt: skip
+                    row[f"sim {tag}"] = _finite(q3[0])
+                    row[f"sim {tag} lo"] = _finite(q3[1])
+                    row[f"sim {tag} hi"] = _finite(q3[2])
+                if show_blq:
+                    row["obs below"] = float(cens[in_g][sel].mean())
+                    frac = below[:, in_g][:, sel].mean(axis=1)
+                    row["sim below"] = float(np.quantile(frac, 0.5))
+                    row["sim below lo"] = float(np.quantile(frac, a))
+                    row["sim below hi"] = float(np.quantile(frac, 1 - a))
                 rows.append(row)
     table = pd.DataFrame(rows)
-    fig = _plot_vpc(name, table, cond, ptiles, interval, log, title, fig, strata)
+    fig = _plot_vpc(name, table, cond, ptiles, interval, log, title, fig, strata, points,
+                    blq_links, limits)  # fmt: skip
     return VPC(table=table, figure=fig, n=n, percentiles=ptiles, failed=failed, ran=ran,
-               conditional=conditional)  # fmt: skip
+               conditional=conditional, corrected=pred is not None)  # fmt: skip
+
+
+def _nan_quantile_cens(x, p):
+    """Each study's percentile ``p`` of its values ``x`` ``(studies, values)``: NaN values
+    (left out) ignored, -inf (below a limit) kept."""
+    if not np.isnan(x).any():
+        return _quantile_cens(x, p, axis=1)
+    return np.array([_quantile_cens(r[~np.isnan(r)], p) if (~np.isnan(r)).any() else np.nan
+                     for r in x])  # fmt: skip
+
+
+def _finite(q) -> float:
+    """A percentile, NaN where it is below a limit (-inf: not known, not drawn)."""
+    q = float(q)
+    return q if np.isfinite(q) else float("nan")
 
 
 def _strata(cond, by):
-    """``(column, {link: value of each measurement, (units, measurements)}, values in
-    order)`` for a VPC by a data column, or None. Raises for a missing value at a
-    measurement or more than ``MAX_STRATA`` values."""
+    """``(columns, {link: stratum of each measurement, (units, measurements) of tuples},
+    strata in order, whether each column is cut into ranges)`` for a VPC by data columns,
+    or None. Raises for a missing value at a
+    measurement or more than ``MAX_STRATA`` strata."""
     if by is None:
         return None
-    column, per_row = by
+    columns = [c for c, _, _ in by]
+    # the values of each column at the measurements, for cuts into equal-count groups
+    at = {c: [] for c in columns}
+    for lk in cond._links:
+        for u in cond._units:
+            o = u.observations.get(lk["lhs"])
+            if o is None:
+                continue
+            for c, per_row, _ in by:
+                vals = per_row[np.asarray(o.rows) - 1]
+                if any(pd.isna(x) for x in vals):
+                    raise ValueError(f"vpc: the column {c} is empty on a measurement of "
+                                     f"{lk['lhs']} (unit {u.id}); give every measurement a "
+                                     "value.")  # fmt: skip
+                at[c].extend(vals)
+    labelers = []
+    for c, _, cut in by:
+        if cut is None:
+            labelers.append(None)
+            continue
+        if not isinstance(cut, np.ndarray):  # a number of groups
+            q = np.quantile(np.asarray(at[c], float), np.linspace(0, 1, cut + 1)[1:-1])
+            cut = np.unique(q)
+        labelers.append(cut)
+
+    def label(c_cut, x):
+        if c_cut is None:
+            return _plain(x)
+        k = int(np.searchsorted(c_cut, float(x), side="right"))
+        if k == 0:
+            return f"< {c_cut[0]:g}"
+        if k == len(c_cut):
+            return f">= {c_cut[-1]:g}"
+        return f"{c_cut[k - 1]:g}-{c_cut[k]:g}"
+
+    def order(c_cut, lab):
+        if c_cut is None:
+            return lab
+        if lab.startswith("<"):
+            return -1
+        if lab.startswith(">="):
+            return len(c_cut)
+        return int(np.searchsorted(c_cut, float(lab.split("-")[0]), side="right"))
+
     of_link, seen = {}, []
     for lk in cond._links:
         lhs = lk["lhs"]
@@ -586,22 +803,24 @@ def _strata(cond, by):
             o = u.observations.get(lhs)
             if o is None:
                 continue
-            vals = per_row[np.asarray(o.rows) - 1]
-            if any(pd.isna(x) for x in vals):
-                raise ValueError(f"vpc: the column {column} is empty on a measurement of {lhs} "
-                                 f"(unit {u.id}); give every measurement a value.")  # fmt: skip
-            g[i, : len(vals)] = [_plain(x) for x in vals]
-            seen += [x for x in dict.fromkeys(g[i, : len(vals)]) if x not in seen]
+            r = np.asarray(o.rows) - 1
+            for j in range(len(r)):
+                key = tuple(label(cut, per_row[r[j]])
+                            for (_, per_row, _), cut in zip(by, labelers, strict=True))  # fmt: skip
+                g[i, j] = key
+                if key not in seen:
+                    seen.append(key)
         of_link[lhs] = g
     if len(seen) > MAX_STRATA:
-        raise ValueError(f"vpc: the column {column} has {len(seen)} values on the measurements; "
-                         f"by= takes {MAX_STRATA} at most. Group them in a column of their own "
-                         "(dose groups, studies).")  # fmt: skip
+        what = " and ".join(columns)
+        raise ValueError(f"vpc: {what} give {len(seen)} strata on the measurements; by= takes "
+                         f"{MAX_STRATA} at most. Group them in a column of their own (dose "
+                         "groups, studies), or cut a continuous column (groups=).")  # fmt: skip
     try:
-        seen = sorted(seen)
+        seen = sorted(seen, key=lambda k: tuple(map(order, labelers, k)))
     except TypeError:  # values of mixed kinds: their order in the data
         pass
-    return column, of_link, seen
+    return columns, of_link, seen, [c is not None for c in labelers]
 
 
 def _plain(x):
@@ -609,10 +828,11 @@ def _plain(x):
     return x.item() if isinstance(x, np.generic) else x
 
 
-def prior_predictive(problem, *, n: int = 200, seed: int = 0, bins: int | None = None,
+def prior_predictive(problem, *, n: int = 200, seed: int = 0, bins=None,
                      percentiles=(5, 50, 95), interval: float = 0.95, log: bool = False,
-                     by: str | None = None, regimen=None, times=None, outputs=None,
-                     covariates=None, between_units: bool = False,
+                     by=None, groups: int | None = None, blq: bool | None = None,
+                     regimen=None, times=None, outputs=None, covariates=None,
+                     between_units: bool = False,
                      name: str | None = None):  # fmt: skip
     """What the priors expect, before fitting. Each of ``n`` sets of quantities is drawn from
     the priors (written, or by default as under ``method nuts``).
@@ -621,8 +841,8 @@ def prior_predictive(problem, *, n: int = 200, seed: int = 0, bins: int | None =
     doses, times and limits, new units from their distributions, and residual errors; the
     data's percentiles over the simulated ones' bands, as a VPC. Returns a ``VPC`` with
     ``.draws``, the quantities drawn (and whether the model ran with them; a study that did
-    not run is left out of the bands and counted in ``.failed``). ``by``: a row of panels per
-    value of a data column, as for ``result.vpc``.
+    not run is left out of the bands and counted in ``.failed``). ``bins``, ``by``, ``groups``
+    and ``blq`` as for ``result.vpc``.
 
     With ``times``, a prediction from the priors, as ``result.predict`` makes one from a fit:
     the model's outputs at ``times`` under ``regimen`` (a TenQSP regimen; None: the model's own
@@ -647,7 +867,10 @@ def prior_predictive(problem, *, n: int = 200, seed: int = 0, bins: int | None =
         raise ValueError(f"prior_predictive: name is a text, got {name!r}.")
     problem.check()
     if times is None:
-        by = _by_column(problem, by)
+        bins = _check_bins(bins)
+        by = _by_column(problem, by, groups)
+        if blq is not None and not isinstance(blq, bool):
+            raise ValueError(f"prior_predictive: blq is True, False or None, got {blq!r}.")
     objective, xs, rng = _prior_draws(problem, n, seed)
     names = list(objective.names)
     if times is not None:
@@ -664,7 +887,7 @@ def prior_predictive(problem, *, n: int = 200, seed: int = 0, bins: int | None =
             problem.prior_predictions[name] = pr
         return pr
     vp = simulate_vpc(problem.name, objective, xs, rng, bins=bins, percentiles=percentiles,
-                      interval=interval, log=log, by=by,
+                      interval=interval, log=log, by=by, blq=blq,
                       title=f"prior predictive check, {n} studies from the priors")  # fmt: skip
     vp.draws = pd.DataFrame(xs, columns=names)
     vp.draws["ran"] = vp.ran  # False: the model did not run with these values
@@ -704,39 +927,52 @@ def _prior_draws(problem, n, seed):
     return objective, xs, rng
 
 
-def _plot_vpc(name, table, cond, ptiles, interval, log, title, fig=None, strata=None):
+def _plot_vpc(name, table, cond, ptiles, interval, log, title, fig=None, strata=None,
+              points=None, blq_links=(), limits=None):  # fmt: skip
     plt = _pyplot()
     links = list(dict.fromkeys(table.link))
+    panels = [(lhs, False) for lhs in links]
+    for lhs in links:
+        if lhs in blq_links:
+            panels.insert(panels.index((lhs, False)) + 1, (lhs, True))
     levels = [None] if strata is None else strata[2]
     if fig is None:
-        fig = plt.figure(figsize=(5.2 * len(links), 3.8 * len(levels)))
-    axes = fig.subplots(len(levels), len(links), squeeze=False)
+        fig = plt.figure(figsize=(5.2 * len(panels), 3.8 * len(levels)))
+    axes = fig.subplots(len(levels), len(panels), squeeze=False)
     for r, g in enumerate(levels):
-        for ax, lhs in zip(axes[r], links, strict=True):
+        for ax, (lhs, frac) in zip(axes[r], panels, strict=True):
             d = table[table.link == lhs]
-            mine = None
             if strata is not None:
-                d = d[d[strata[0]] == g]
-                mine = strata[1][lhs] == g  # (units, measurements)
-            _plot_vpc_panel(ax, d, cond, lhs, mine, ptiles, interval, log)
+                for c, x in zip(strata[0], g, strict=True):
+                    d = d[d[c] == x]
+            if frac:
+                _plot_blq_panel(ax, d, lhs, interval)
+            else:
+                _plot_vpc_panel(ax, d, lhs, (points or {}).get((lhs, g)), ptiles, interval, log,
+                                (limits or {}).get(lhs, ()))  # fmt: skip
             if strata is not None:
-                ax.set_title(f"{strata[0]} = {g}\n{ax.get_title()}", fontsize=8)
+                ax.set_title(f"{_stratum_title(strata[0], g, strata[3])}\n{ax.get_title()}",
+                             fontsize=8)  # fmt: skip
     fig.suptitle(f"{name}: {title}", fontsize=11)
     _tight(fig)
     return fig
 
 
-def _plot_vpc_panel(ax, d, cond, lhs, mine, ptiles, interval, log):
-    """One panel: the data of ``lhs`` (only where ``mine``, when stratified), the data's
-    percentiles over the simulated bands."""
+def _stratum_title(columns, g, cut) -> str:
+    """``Dose = 100``; for a column cut into ranges, ``WT 60-80``."""
+    return ", ".join(f"{c} {x}" if k else f"{c} = {x}"
+                     for c, x, k in zip(columns, g, cut, strict=True))  # fmt: skip
+
+
+def _plot_vpc_panel(ax, d, lhs, pts, ptiles, interval, log, limits=()):
+    """One panel: the data shown (``pts``: times and values, corrected for a
+    prediction-corrected VPC; censored values not drawn), the data's percentiles over the
+    simulated bands, the censoring limits (dotted)."""
     mid = ptiles[len(ptiles) // 2]
-    for i, u in enumerate(cond._units):
-        o = u.observations.get(lhs)
-        if o is None:
-            continue
-        cens = np.zeros(len(o.times), bool) if o.censored is None else o.censored
-        show = ~cens if mine is None else ~cens & mine[i, : len(o.times)].astype(bool)
-        ax.plot(o.times[show], o.values[show], "o", ms=2.5, color="0.6", alpha=0.6)
+    for lim in limits[:3]:  # a few distinct limits at most; more would clutter
+        ax.axhline(lim, ls=":", color="0.3", lw=1)
+    if pts is not None:
+        ax.plot(pts[0], pts[1], "o", ms=2.5, color="0.6", alpha=0.6)
     for p in ptiles:
         tag = f"p{p:g}"
         color = "#d62728" if p == mid else "#1f77b4"
@@ -749,6 +985,20 @@ def _plot_vpc_panel(ax, d, cond, lhs, mine, ptiles, interval, log):
     ax.set_ylabel(lhs)
     ax.set_title(f"{lhs}: data percentiles {', '.join(f'{p:g}' for p in ptiles)} (lines), "
                  f"simulated {interval:.0%} intervals (bands)", fontsize=8)  # fmt: skip
+
+
+def _plot_blq_panel(ax, d, lhs, interval):
+    """The fraction of measurements below the limit per bin: the data's (line) against the
+    simulated median (dashed) and interval (band)."""
+    ax.fill_between(d.time, d["sim below lo"], d["sim below hi"], color="#1f77b4", alpha=0.18,
+                    lw=0)  # fmt: skip
+    ax.plot(d.time, d["sim below"], "--", color="#1f77b4", lw=1.0)
+    ax.plot(d.time, d["obs below"], "-o", color="#d62728", lw=1.4, ms=3)
+    ax.set_ylim(-0.02, 1.02)
+    ax.set_xlabel("TIME")
+    ax.set_ylabel(f"fraction of {lhs} below the limit")
+    ax.set_title(f"{lhs} below the limit: data (line), simulated {interval:.0%} interval "
+                 "(band)", fontsize=8)  # fmt: skip
 
 
 # ----------------------------------------------------------------------------- profile

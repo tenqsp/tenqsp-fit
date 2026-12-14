@@ -221,8 +221,8 @@ result.plot_individual(units=[1, 2, 3, 4])
 
 ```python
 v = result.vpc()      # n=200, seed=0, bins=None, percentiles=(5, 50, 95), interval=0.95, log=False,
-                      # rtol=None, atol=None (the fit's solver tolerances), by=None,
-                      # conditional=False
+                      # rtol=None, atol=None (the fit's solver tolerances), by=None, groups=None,
+                      # corrected=False, blq=None, conditional=False
 v.figure              # the plot
 v.table               # the numbers
 ```
@@ -231,29 +231,69 @@ The data are simulated `n` times with the same design (doses, times, censoring l
 simulated study draws new units from the estimated distributions (and their correlations)
 and residual errors from the error model. The data's percentiles over time are drawn over
 bands: for each percentile, the `interval` of that percentile across the simulated studies.
-Time bins are the distinct times when there are 12 or fewer (a designed study), otherwise 8
-bins with equal numbers of measurements (`bins=` sets the number). A study whose model does not
-run is left out and counted in the title.
+A study whose model does not run is left out and counted in the title.
+
+**Bins.** By default the bins are the distinct times when there are 12 or fewer (a designed
+study), otherwise 8 bins with equal numbers of measurements. `bins=5` makes 5 equal-count
+bins; `bins="distinct"` gives each distinct time its own bin; `bins=[0, 1, 2, 4, 8, 24]`
+gives the edges. A time on an edge is in the bin above it, and times outside the edges are in
+the first or last bin.
+
+**Prediction correction.** When the design varies within a bin (several doses, covariates
+that change the typical curve), a bin mixes measurements that the model expects to differ, and
+its percentiles show that mixture rather than the variability. `result.vpc(corrected=True)`
+corrects for it, as PsN's `-predcorr` and the R package vpc do (Bergstrand et al. 2011). Each
+measurement and each simulated value is multiplied by PRED_bin / PRED, where PRED is the
+typical unit's prediction at that measurement (at the estimates) and PRED_bin the median PRED
+in its bin. On a link observed on a log scale (`observe log(conc) = LNDV`), PRED_bin − PRED is
+added instead. A value whose PRED is 0 (a measurement before the first dose) is left as it
+is. The title says "prediction-corrected", and the points drawn are the corrected data.
 
 **By group.** When the units differ by design (dose groups, studies), one set of percentiles
 over all of them mixes the groups: the spread between the 5th and 95th percentiles is then
 mostly the difference between the groups, not the variation within them.
 `result.vpc(by="GROUP")` draws one row of panels per value of a data column, each with its
 own time bins and percentiles, and `v.table` gets a `GROUP` column. The value is read from
-each measurement's row, so a column that changes within a unit works too; 12 values at most
-(group a continuous covariate in a column of its own). `tf.prior_predictive(problem,
-by="GROUP")` does the same before fitting.
+each measurement's row, so a column that changes within a unit works too.
 
-`result.vpc(conditional=True)` keeps the data's own units instead of drawing new ones: each
-simulated study draws every unit's scores from their distribution given that unit's data, then
-residual errors. After `method laplace` that distribution is a normal at the unit's conditional
-mode, with the inverse of its FOCE-I curvature as covariance; after `method saem`, the same
-centred at the conditional mean from its chains; after `method nuts`, each study takes one
-posterior draw, its quantities and its units' scores together. Holding each unit at its mode
-(its EBE) instead would leave out how uncertain the unit's parameters are, and give too
-narrow a band for a unit with few measurements. A conditional VPC checks the structural and
-error models given the units; the default checks the distribution of the units as well. The
-title says "conditional VPC (each unit's own parameters)" and `v.conditional` is `True`.
+- `by=["DOSE", "SEX"]`: one stratum per combination of the columns' values.
+- `by="WT", groups=3`: a continuous column cut into 3 groups with equal numbers of
+  measurements, at its terciles a and b; the panels say `WT < a`, `WT a-b` and `WT >= b`.
+- `by={"WT": [60, 80]}`: cut at the given points; `by={"WT": [60, 80], "SEX": None}` mixes
+  cut and categorical columns.
+
+12 strata at most. `tf.prior_predictive(problem, by=..., groups=...)` does the same before
+fitting.
+
+**Censored measurements.** A link with `censor` is drawn as PsN and the R package vpc draw
+it. A percentile of the data that falls below the limit is not known, and is not drawn (nor
+is a simulated one, with prediction correction); the limit is the dotted line. Next to each
+VPC panel, a second panel shows the fraction of measurements below the limit per bin: the
+data's (line) against the simulated median (dashed) and `interval` (band). `v.table` gets
+`obs below`, `sim below`, `sim below lo` and `sim below hi`. `blq=False` leaves the second
+panel out. With prediction correction, a value is below its limit before the correction, and
+is not corrected.
+
+![VPC by dose group, with the fraction below the limit](../images/vpc_by_dose_blq.png)
+
+Three dose groups of 10 subjects and a limit of 0.5 (`docs/examples/vpc_options.py`). In
+each group the data's 5th percentile disappears where more than 5 % of the measurements
+are below the limit. Pooled over the groups and prediction-corrected, all 30 subjects share
+one panel:
+
+![Prediction-corrected VPC](../images/vpc_corrected.png)
+
+**Conditional.** `result.vpc(conditional=True)` keeps the data's own units instead of drawing
+new ones: each simulated study draws every unit's scores from their distribution given that
+unit's data, then residual errors. After `method laplace` that distribution is a normal at the
+unit's conditional mode, with the inverse of its FOCE-I curvature as covariance; after
+`method saem`, the same centred at the conditional mean from its chains; after `method nuts`,
+each study takes one posterior draw, its quantities and its units' scores together. Holding
+each unit at its mode (its EBE) instead would leave out how uncertain the unit's parameters
+are, and give too narrow a band for a unit with few measurements. A conditional VPC checks
+the structural and error models given the units; the default checks the distribution of the
+units as well. The title says "conditional VPC (each unit's own parameters)" and
+`v.conditional` is `True`.
 
 The simulations run at the fit's solver tolerances (`options rtol`, `atol`). A fit set to
 `rtol=1e-10` for the last digits of −2LL makes every simulated study that much slower, though

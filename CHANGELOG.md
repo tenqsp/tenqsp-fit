@@ -6,6 +6,19 @@ versioning; `0.x` releases may change the API.
 ## [Unreleased]
 
 ### Added
+- **Prediction-corrected VPC.** `result.vpc(corrected=True)` scales each measurement and
+  simulated value by the bin's median PRED over its own PRED (Bergstrand et al. 2011; added
+  instead of multiplied on a link observed on a log scale), as PsN's `-predcorr` and the R
+  package vpc do.
+- **Strata and bins.** `by=` takes a list of columns (every combination) or
+  `{column: cut points}`, and `groups=` cuts a continuous column into equal-count groups;
+  `bins=` takes a number of bins, `"distinct"` or the bin edges. The same in
+  `tf.prior_predictive`.
+- **The fraction below the limit.** A censored link's VPC gets a second panel, the fraction
+  of measurements below the limit per bin against the simulated interval (`blq=False` leaves
+  it out), and `v.table` its columns. The limit is drawn as a dotted line.
+  On the same measurements and simulations, the percentiles, intervals and fractions below
+  the limit equal the R package vpc's (`validation/vpc`).
 - **NPDE.** `result.npde(n=1000, seed=0, blq="cdf")` computes normalised prediction
   distribution errors as the R package `npde` does: pd from data simulated with the same
   design and new units, npde after decorrelating each unit's measurements of one output by
@@ -17,6 +30,12 @@ versioning; `0.x` releases may change the API.
   `result.tables(npde=nd)` adds the columns to `sdtab`. It works after every method (after
   `nuts`, a posterior draw per simulated study). On the same data and simulations it gives
   the R package's pd exactly and its npde to 1e-12 (`validation/npde`).
+
+### Changed
+- **The VPC of a censored link** no longer draws a data percentile that falls below the
+  limit (it is not known; it used to be drawn as if every censored value were at the limit),
+  and its simulated values are no longer raised to the limit. VPCs of links without
+  censoring are unchanged.
 
 ## [0.6.0] — 2026-12-13
 NONMEM data with steady-state doses, resets and model-set infusions; covariates that change
