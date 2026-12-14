@@ -11,7 +11,9 @@ the data can and cannot determine.**
 It fits individual and population models by optimization
 (`method optimize`), the Laplace approximation (`method laplace`, FOCE-I), stochastic
 approximation EM (`method saem`, as Monolix) and NUTS (`method nuts`); reports ridges and what the data cannot determine (the doctor, profile
-likelihoods); and gives predictions with their uncertainty and visual predictive checks.
+likelihoods); checks the model (visual predictive checks, NPDE, residual patterns,
+leave-one-out cross-validation, posterior predictive checks); and gives predictions with
+their uncertainty.
 A fit is written as text after the TenQSP model, or built in Python.
 
 ```bash

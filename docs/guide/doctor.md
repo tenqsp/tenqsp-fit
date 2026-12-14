@@ -294,6 +294,24 @@ The tests have little power with few units: on the 12 subjects of the theophylli
 quickstart no group differs, although the NPDE normality test finds tails too heavy. Read
 the patterns with the VPC and the NPDE plots.
 
+### Cross-validation and predictive checks
+
+`result.loo()` and `result.ppc()` cost more than a fit's own checks, so the doctor does not
+run them. Once you have run them, their findings join the doctor's:
+
+- **Pareto k > 0.7** for some held-out groups (warning): the fit changes much without each
+  of them. Such a unit, study or measurement differs from the others: an outlier, a data
+  error, or something the model leaves out. The warning says whether their elpd came from
+  exact refits or K-fold.
+- **LOO-PIT not uniform** (warning, Kolmogorov–Smirnov p < 0.05 over at least 20
+  measurements): with the direction, observations above or below the predictions (mean
+  PIT), predictions too wide or too narrow (PIT variance against 1/12).
+- **A statistic outside its replicates** (warning, Holm-adjusted over the statistics).
+- Otherwise a note with the elpd, its SE and p_loo, and one that the statistics are within
+  their replicates.
+
+See [results](results.md#cross-validation-and-predictive-checks).
+
 ### After `nuts`
 
 - **convergence**: R-hat above 1.01 (problem), divergent transitions after warmup (problem),

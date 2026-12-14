@@ -32,7 +32,7 @@ _FIT_LINE = re.compile(rf"fit(\s+({_NAME}))?")
 _AT_START = re.compile(rf"at\s+{_NAME}\s*=")
 _OPENERS, _CLOSERS = "([{", ")]}"
 KEYWORDS = (
-    "fit data unit occasion interpolate doses observe ignore estimate fix correlate error "
+    "fit data unit occasion interpolate held doses observe ignore estimate fix correlate error "
     "likelihood censor prior method options"
 ).split()
 
@@ -356,6 +356,16 @@ class _Reader:
     def st_interpolate(self, rest: str, st: _Statement) -> None:
         self.p.interpolate(rest)
         self.p._interpolate_origin = st.origin
+
+    def st_held(self, rest: str, st: _Statement) -> None:
+        m = re.fullmatch(r"out\s+(\S+)", rest.strip())
+        if not m:
+            raise _Problem(
+                "write held out observation, or held out <column> (the unit, the "
+                "occasion, or a column of whole units such as a study)."
+            )
+        self.p.held_out(m.group(1))
+        self.p._held_out_origin = st.origin
 
     def st_doses(self, rest: str, st: _Statement) -> None:
         if m := re.fullmatch(rf"into\s+({_PLACE})", rest):

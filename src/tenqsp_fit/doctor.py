@@ -1290,3 +1290,91 @@ def profile_findings(profiles) -> list[Finding]:
                 "(profile.better has its values).",
                 {"value": better["value"], "-2LL": better["-2LL"]}))  # fmt: skip
     return out
+
+
+# ----------------------------------------------------------------------------- loo, ppc
+def _checks(result) -> list[Finding]:
+    """The findings of ``result.loo()`` and ``result.ppc()``, once they have run."""
+    out = []
+    lo = getattr(result, "_loo", None)
+    if lo is not None:
+        out += _loo_findings(lo)
+    pp = getattr(result, "_ppc", None)
+    if pp is not None:
+        out += _ppc_findings(pp)
+    return out
+
+
+def _loo_findings(lo) -> list[Finding]:
+    out = []
+    what = {"unit": "units", "column": f"groups of {lo.held}", "occasion": "occasions",
+            "observation": "observations"}[lo.held_kind]  # fmt: skip
+    bad = lo.bad
+    ev = {"elpd": lo.elpd, "SE": lo.se, "p_loo": lo.p_loo, "groups": len(lo.table)}
+    if len(bad):
+        names = ", ".join(map(str, bad.group[:6])) + (" ..." if len(bad) > 6 else "")
+        how = (f"their elpd comes from grouped {lo.kfold}-fold cross-validation"
+               if lo.kfold else "their elpd comes from exact refits without them"
+               if lo.refitted else "their elpd is unreliable (not refitted)")  # fmt: skip
+        out.append(Finding(
+            "leave-one-out", "warning",
+            f"Pareto k > 0.7 for {len(bad)} of {len(lo.table)} {what} ({names}): the fit "
+            f"changes much without each of them; {how}.",
+            "look at their data and fits (result.plot_individual()): such a group differs "
+            "from the others (an outlier, a data error, or something the model leaves out).",
+            {**ev, "k > 0.7": len(bad)}))  # fmt: skip
+    out.append(Finding(
+        "leave-one-out", "note",
+        f"held out {lo.held} ({len(lo.table)} {what}): elpd {lo.elpd:.1f} (SE {lo.se:.1f}), "
+        f"p_loo {lo.p_loo:.1f}; {lo.source}.", "", ev))  # fmt: skip
+    v = lo.pit.pit.dropna().to_numpy()
+    if len(v) >= 20:
+        dist, p = lo.pit_test()
+        if p < 0.05:
+            m, var = float(v.mean()), float(v.var())
+            parts = []
+            if abs(m - 0.5) > 0.05:
+                side = "above" if m > 0.5 else "below"
+                parts.append(f"the observations lie {side} the predictions (mean PIT {m:.2f})")
+            if var < 1 / 12 * 0.8:
+                parts.append(f"the predictions are too wide (PIT variance {var:.3f}, uniform "
+                             "0.083)")  # fmt: skip
+            elif var > 1 / 12 * 1.2:
+                parts.append(f"the predictions are too narrow (PIT variance {var:.3f}, "
+                             "uniform 0.083)")  # fmt: skip
+            out.append(Finding(
+                "leave-one-out", "warning",
+                f"LOO-PIT is not uniform (KS distance {dist:.3f}, p = {p:.2g}): "
+                + ("; ".join(parts) or "its shape departs from the uniform") + ".",
+                "look at loo.plot_pit(); predictions too narrow or too wide point to the "
+                "error model or the spread between units, a shift to the structural model.",
+                {"KS": dist, "p": p}))  # fmt: skip
+    return out
+
+
+def _ppc_findings(pp) -> list[Finding]:
+    t = pp.table
+    m = len(t)
+    ph = np.minimum(1.0, np.sort(t.p.to_numpy()) * (m - np.arange(m)))  # Holm
+    ph = np.maximum.accumulate(ph)
+    order = np.argsort(t.p.to_numpy())
+    holm = np.empty(m)
+    holm[order] = ph
+    flagged = t[holm < 0.05]
+    out = []
+    for r, h in zip(flagged.itertuples(), holm[holm < 0.05], strict=True):
+        side = "above" if r.observed > r.replicated else "below"
+        out.append(Finding(
+            "predictive checks", "warning",
+            f"{r.statistic}: the data's median over groups, {r.observed:.4g}, lies {side} its "
+            f"replicates (median {r.replicated:.4g}, 90 % {r.lo90:.4g} to {r.hi90:.4g}; "
+            f"p = {r.p:.2g}, Holm {h:.2g}).",
+            "the model does not reproduce this feature of the data; result.ppc(...).plot() "
+            "shows which groups differ.",
+            {"observed": r.observed, "replicated": r.replicated, "p": r.p}))  # fmt: skip
+    if not len(flagged):
+        out.append(Finding(
+            "predictive checks", "note",
+            f"held out {pp.held}: {', '.join(t.statistic)} within their replicates "
+            f"({pp.n} replicates; smallest p = {t.p.min():.2g}).", "", {}))  # fmt: skip
+    return out

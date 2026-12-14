@@ -13,6 +13,7 @@ can be kept.
 | `unit ID` | `p.unit("ID")` |
 | `occasion OCC` | `p.occasion("OCC")` |
 | `interpolate previous` | `p.interpolate("previous")` |
+| `held out STUDY` | `p.held_out("STUDY")` |
 | `doses into depot` | `p.doses(into="depot")` |
 | `doses CMT 1 into depot, 2 into centr` | `p.doses(cmt={1: "depot", 2: "centr"})` |
 | `doses Dose at t=0 into depot` | `p.doses(column="Dose", at=0, into="depot")` |

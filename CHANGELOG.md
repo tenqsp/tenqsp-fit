@@ -6,6 +6,19 @@ versioning; `0.x` releases may change the API.
 ## [Unreleased]
 
 ### Added
+- **Cross-validation and predictive checks.** `result.loo()` gives PSIS-LOO (Vehtari, Gelman
+  & Gabry 2017) grouped by what is held out: a new `held out` line in the problem
+  (`observation`, the unit, the occasion, or a column of whole units such as a study; the
+  unit by default), or `held_out=` per call. A held-out unit is predicted as a new one, its
+  values integrated out by importance sampling for each draw; a held-out observation keeps
+  its unit's values. After `nuts` from the posterior draws, after `laplace`, `saem` and
+  `optimize` from the estimates' normal approximation weighted to the likelihood. Groups with
+  Pareto k > 0.7 are refitted without their data, or the LOO becomes grouped K-fold when more
+  groups exceed it than there are folds. `loo.compare()` compares models by elpd with its SE;
+  `loo.pit` and `loo.plot_pit()` give the LOO-PIT. `result.ppc()` runs posterior predictive
+  checks with built-in (`max`, `min`, `tmax`, `last`, `mean`, `auc`) or your own statistics,
+  by held-out group, with posterior predictive p-values. The doctor reports on both once
+  they have run.
 - **Residual patterns in the doctor.** Every fit's doctor now groups the residuals by time,
   time after dose, the prediction, the dose (and time within each dose level, against the
   other doses), the link and the covariates, including data columns the model does not use,

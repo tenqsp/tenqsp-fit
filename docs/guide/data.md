@@ -10,6 +10,7 @@ each measurement measures. This page goes through those lines.
 | `data "file.csv" with ID=Subject, TIME=Time` | the table, with its own column names mapped to the standard ones |
 | `unit ID` | the column naming the experimental unit (subject, animal, flask, well) |
 | `occasion OCC` | the column of the occasion within a unit, for variability between occasions |
+| `held out ID` | what cross-validation and predictive checks hold out: `observation`, the unit (the default), the occasion, or a column of whole units such as a study ([results](results.md#cross-validation-and-predictive-checks)) |
 | `interpolate next` | how a covariate that changes within a unit is read between its records (`next`, the default; `previous`; `linear`) |
 | `doses ...` | where the doses go |
 | `observe conc = DV where CMT == 2` | which rows measure which output |

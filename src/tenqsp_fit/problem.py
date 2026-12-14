@@ -393,6 +393,8 @@ class Problem:
         self._occasion_origin: str | None = None
         self._interpolate: str | None = None  # None: "next", the default
         self._interpolate_origin: str | None = None
+        self._held_out: str | None = None  # None: the unit
+        self._held_out_origin: str | None = None
         self._doses: list[_Doses] = []  # several only for doses given as columns
         self._links: list[_Observe | _Ignore] = []
         self._params: list[_Estimate | _Fix] = []
@@ -451,6 +453,20 @@ class Problem:
         if not isinstance(column, str) or not _NAME.fullmatch(column):
             raise ValueError(f"occasion: give one column name, e.g. occasion OCC; got {column!r}.")
         self._occasion = column
+
+    def held_out(self, what: str) -> None:
+        """What cross-validation and predictive checks hold out (``result.loo()``,
+        ``result.ppc()``): ``"observation"``, the unit column (the default), the occasion
+        column, or a column whose groups are whole units (a study, a lab). A held-out unit or
+        study is predicted as a new one; a held-out observation or occasion keeps its unit's
+        own values."""
+        self._held_out_origin = None
+        if self._held_out is not None:
+            raise ValueError(f"held out is given twice ({self._held_out} and {what}).")
+        if not isinstance(what, str) or not _NAME.fullmatch(what):
+            raise ValueError(f"held out: give observation or one column name, e.g. held out ID; "
+                             f"got {what!r}.")  # fmt: skip
+        self._held_out = what
 
     def interpolate(self, how: str) -> None:
         """How a covariate that changes within a unit is read between its records: ``"next"``
@@ -1308,6 +1324,28 @@ class Problem:
                     df, self._unit if self._unit in columns else None, self._occasion, add,
                     self._occasion_origin or self._data,
                 )  # fmt: skip
+
+        h = self._held_out
+        if h is not None and h != "observation" and h not in (self._unit, self._occasion):
+            if df is not None and h not in columns:
+                add(self._held_out_origin, f"held out {h}: the data have no column '{h}' (held "
+                    f"out is observation, the unit, the occasion or a column of whole units)."
+                    f"{nearest(h, columns)}")  # fmt: skip
+            elif df is not None and self._unit in columns:
+                within = df.groupby(self._unit, sort=False)[h].nunique(dropna=False)
+                if (within > 1).any():
+                    add(
+                        self._held_out_origin,
+                        f"held out {h}: {h} changes within unit "
+                        f"{within.index[within > 1][0]}; a held-out group is whole units (a "
+                        "study, a lab), an occasion (name it with occasion) or an observation.",
+                    )
+            elif df is not None and self._unit is None:
+                add(
+                    self._held_out_origin,
+                    f"held out {h}: no unit is named, so the data are "
+                    "one unit; hold out observation, or name the unit.",
+                )
 
         # correlations: between varying parameters, each pair once
         pairs: dict[frozenset, _Correlate] = {}
@@ -2223,6 +2261,8 @@ class Problem:
             lines.append(f"occasion {self._occasion}")
         if self._interpolate is not None:
             lines.append(f"interpolate {self._interpolate}")
+        if self._held_out is not None:
+            lines.append(f"held out {self._held_out}")
         for d in self._doses:
             if d.cmt is not None:
                 lines.append(
