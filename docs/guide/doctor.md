@@ -6,12 +6,14 @@ whether the numbers can be trusted. The findings end the printout of the result;
 (check, severity, finding, what to do).
 
 ```text
-doctor: 3 notes
+doctor: 5 notes
 note     determination: condition number of the curvature 39.1; no ridge, every quantity determined within a factor 10.
 eigenvalues of the correlation matrix of the estimates: 0.449, 0.929, 0.973, 1, 1.06, 1.59 (largest over smallest 3.53)
 note     optima: one start: other optima were not looked for.
          what to do: options starts=8 looks from 8 starts.
+note     residual patterns: npd: checked time, prediction, dose, Wt, z(ka, CL) by Wt; no pattern.
 note     tolerance check: at rtol 1e-08 the -2LL changes by 2.2e-05 and the estimates by less than 0.001 SE; rtol 1e-06 is enough.
+note     gradient check: the fit's gradients (differences at fixed modes) agree with differences (at rtol 1e-08) to 0.0014 % (3 directions).
 ```
 
 Each finding has a check, a severity, what was found with its numbers, and often what to do.
@@ -217,6 +219,80 @@ stopped at the edge of that region. The warning is kept for failed runs near the
 when every failed run checked lies more than one step (a factor 100) from them, the fit went
 out and came back, and it stays a note. `obj.status(x)` (with `obj = tf.objective(problem)`)
 says why a run fails at given values.
+
+### Residual patterns
+
+Where the fit misses the data systematically. The residuals are grouped by
+
+- **time**, in the VPC's bins (each distinct time when there are 12 or fewer);
+- **time after dose**, when some unit has two doses or more;
+- **the prediction**, in 8 bins with equal numbers of measurements;
+- **the dose** (each unit's first dose amount), and **time within each dose level** (up to 5
+  levels). For the latter, each residual is taken from the mean of its time bin over all
+  doses, so only a misfit that differs between doses shows there;
+- **the link**, with several `observe` lines;
+- **covariates**: those the model uses, and the data's columns that it does not use and that
+  are constant within each unit (where a missing covariate effect shows). A number with more
+  than 5 values is cut into 4 groups with equal numbers of units.
+
+With parameters that vary between units, each unit's normal score (`z(CL)`) is also grouped
+by each covariate.
+
+A group is a **warning** when its mean is more than 0.5 SD from 0 (the residuals are
+standardised) **and** its p-value, after Holm's correction over every group tested, is below
+0.05. Both conditions are needed: with many measurements, a bias too small to matter is
+still significant. The p-value comes from a t-test whose standard error is clustered by unit,
+so a unit's repeated measurements do not count as independent evidence. Groups with fewer
+than 5 measurements or 3 units are not tested. For time and the prediction, the spread is
+tested too: the residuals' SD beyond 1.5, or below 1/1.5, with a two-sided chi-square test on
+as many degrees of freedom as units. A wrong error model shows there rather than in the mean.
+
+**The residuals.** Without parameters that vary between units, IWRES, which is then the
+weighted residual. With them (and after `nuts`), npd from 200 simulations, as `result.npde()`
+computes them. Unlike IWRES, npd do not depend on how well each unit's own values are
+determined (shrinkage). A run of `result.npde()` with as many simulations is reused. With
+`options checks=quick` the doctor uses IWRES, and its note says that shrinkage can then make
+patterns appear or hide them.
+
+**What to do** is worked out from the fit itself, not from what the model means. For a
+misfit in time, the finding gives the phase (before the peak of the predictions, at it,
+after it) and the parameters the predictions in those bins depend on most: the shares of
+their elasticities (*p* ∂f/∂*p*, summed over the bins' measurements and weighted by the
+residual error), and which of them matter there at least twice as much as over the other
+measurements. A covariate pattern in the scores names the covariate and the parameter.
+
+Consecutive time bins that miss in the same direction are one finding. From a study with an
+absorption lag and an effect of weight on clearance, fitted without either
+(`docs/examples/patterns.py`):
+
+```text
+warning  residual patterns: time 0.25–0.5: the observations lie 1.7 SD below the predictions (80 obs, 40 units, p < 0.001) (before the peak of the predictions).
+         what to do: the predictions there depend mostly on V (0.50) and ka (0.48), and on ka more than elsewhere (0.48 against 0.20); the part of the model acting through them may be wrong.
+warning  residual patterns: time 1.5–4: the observations lie 0.6–0.9 SD above the predictions (160 obs, 40 units, p < 0.001) (around the peak of the predictions).
+warning  residual patterns: z(CL) by WT: the units' scores average < 63.9 -0.8, 63.9–79.7 -0.3, 79.7–90.1 +0.3, >= 90.1 +0.9 (p = 0.038).
+         what to do: try an effect of WT on CL.
+note     residual patterns: npd: checked time, prediction, dose, time within each dose, WT, SEX, z(CL, V, ka) by WT, z(CL, V, ka) by SEX; no other pattern.
+```
+
+(The same fit also gets warnings on the spread by time and on the smallest predictions, both
+from the missing lag.) `result.patterns()` returns all of it:
+
+```python
+p = result.patterns()   # by=None, bins=None, residual="auto", n=200, seed=0
+p.table                 # per group: factor, link, group, statistic, n, units, value, se, p, p_holm, pattern
+p.data                  # per measurement: the residual and each factor's value
+p.plot()                # one panel per factor: the residuals, each group's mean and 95 % interval
+```
+
+`by=` adds data columns, including columns that change within a unit (a study, a site, an
+assay batch). `residual="iwres"` or `"npd"` overrides the choice. `bins=` sets the time bins
+as for the VPC.
+
+![Residual patterns of the fit without a lag and without weight](../images/patterns_oral_lag.png)
+
+The tests have little power with few units: on the 12 subjects of the theophylline
+quickstart no group differs, although the NPDE normality test finds tails too heavy. Read
+the patterns with the VPC and the NPDE plots.
 
 ### After `nuts`
 

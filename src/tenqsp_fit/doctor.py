@@ -37,6 +37,11 @@ found with its numbers, and what to do.
 - **scales**: a quantity held above 0 by the log scale (chosen by a positive start) whose
   written prior puts more than 5 % below 0, or which shares its prior, or its table
   (``k[S]``, ``k[R]``), with quantities that may be negative: a note.
+- **residual patterns** (``tenqsp_fit.patterns``): the residuals grouped by time, time
+  after dose, the prediction, the dose, the link and the covariates, and the units' normal
+  scores by covariate; a group whose mean is more than 0.5 SD from 0 with a Holm-corrected
+  p-value below 0.05 is a warning. IWRES without parameters varying between units, npd
+  from 200 simulations with them (IWRES under ``options checks=quick``).
 - for NUTS, the convergence checks and how much the data narrowed each prior (posterior SD
   over prior SD, on the estimation scale).
 
@@ -171,6 +176,8 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
         out += profile_findings(getattr(result, "_profiles", {}) or {})
     out += _jumps(result)
     out += _scales(result)
+    if result.status != "stopped":  # misfit where a fit stopped says little
+        out += _patterns(result, quick, say)
     if quick:
         out.append(Finding("tolerance and gradient checks", "note", "left out "
                            "(options checks=quick)."))  # fmt: skip
@@ -196,6 +203,20 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
             out.append(Finding("tolerance and gradient checks", "note", "stopped (Ctrl-C) "
                                "before they ended."))  # fmt: skip
     return Doctor(out, quick=quick)
+
+
+def _patterns(result, quick: bool, say) -> list[Finding]:
+    """Residual patterns (``tenqsp_fit.patterns``); with ``checks=quick``, by IWRES (no
+    simulations)."""
+    from .patterns import patterns
+
+    try:
+        say("checking the residuals for patterns ...")
+        return patterns(result, residual="iwres" if quick else "auto").findings
+    except KeyboardInterrupt:
+        return [Finding("residual patterns", "note", "stopped (Ctrl-C) before it ended.")]
+    except Exception as e:  # noqa: BLE001 - the other findings still stand
+        return [Finding("residual patterns", "note", f"not checked: {e}")]
 
 
 def _label(name: str, s: tuple) -> str:

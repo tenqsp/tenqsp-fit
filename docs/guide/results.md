@@ -25,11 +25,13 @@ conc.additive              0.70777    0.04815    6.8   (0.6194, 0.8087)
 
 shrinkage (1 - SD of the units' scores): ka 0.8 %, CL -0.7 %
 
-doctor: 3 notes
+doctor: 5 notes
 note     determination: condition number of the curvature 39.1; no ridge, every quantity determined within a factor 10.
 note     optima: one start: other optima were not looked for.
          what to do: options starts=8 looks from 8 starts.
+note     residual patterns: npd: checked time, prediction, dose, Wt, z(ka, CL) by Wt; no pattern.
 note     tolerance check: at rtol 1e-08 the -2LL changes by 2.2e-05 and the estimates by less than 0.001 SE; rtol 1e-06 is enough.
+note     gradient check: the fit's gradients (differences at fixed modes) agree with differences (at rtol 1e-08) to 0.0014 % (3 directions).
 ```
 
 ## The printout, line by line
@@ -100,6 +102,7 @@ RSE and interval columns are empty. A `note:` line under the table reports a sta
 | `result.starts` | one row per start: its −2LL, steps, status, where it started and where it ended |
 | `result.trace` | every step of every start: start, iteration, −2LL and the values |
 | `result.doctor()` | the doctor's findings (`.table()` as a DataFrame) |
+| `result.patterns()` | residual patterns: where the fit misses the data systematically |
 | `result.model()` | the TenQSP model with the fitted values in (below) |
 
 ```python
@@ -365,6 +368,14 @@ The mean and variance are right; the tails are too heavy, and the plot puts them
 first two hours, the absorption phase.
 
 ![NPDE of the theophylline fit](../images/theoph_npde.png)
+
+### Residual patterns
+
+`result.patterns()` groups the residuals by time, time after dose, the prediction, the dose,
+the link and the covariates (also data columns the model does not use), and the units'
+normal scores by covariate, and says where the fit misses the data systematically. The
+doctor runs it at the end of every fit. See
+[the doctor](doctor.md#residual-patterns).
 
 ## Profile likelihood
 

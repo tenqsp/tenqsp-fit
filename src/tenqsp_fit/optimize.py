@@ -747,7 +747,22 @@ class Result:
         ``NPDE`` (``.table``, ``.tests``, ``.plot()``)."""
         from .npde import npde
 
-        return npde(self, n=n, seed=seed, blq=blq, rtol=rtol, atol=atol)
+        out = npde(self, n=n, seed=seed, blq=blq, rtol=rtol, atol=atol)
+        self._npde = out  # the doctor's residual patterns reuse it
+        return out
+
+    def patterns(self, *, by=None, bins=None, residual: str = "auto", n: int = 200,
+                 seed: int = 0):  # fmt: skip
+        """Where the fit misses the data systematically (``tenqsp_fit.patterns``): the
+        residuals grouped by time, time after dose, the prediction, the dose, the link and
+        the covariates (also data columns the model does not use), and the units' normal
+        scores by covariate. ``by``: more data columns; ``bins``: the time bins, as for the
+        VPC; ``residual``: "auto" (IWRES, or npd from ``n`` simulations when parameters vary
+        between units), "iwres" or "npd". Returns a ``Patterns`` (``.table``, ``.plot()``,
+        ``.findings``)."""
+        from .patterns import patterns
+
+        return patterns(self, by=by, bins=bins, residual=residual, n=n, seed=seed)
 
     def profile(self, name: str, *, points: int | None = None, step: float | None = None,
                 level: float = 0.95, scan: bool | None = None, scan_range=None,

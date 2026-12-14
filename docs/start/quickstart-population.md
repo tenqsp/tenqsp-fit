@@ -116,11 +116,13 @@ conc.additive              0.70777    0.04815    6.8   (0.6194, 0.8087)
 
 shrinkage (1 - SD of the units' scores): ka 0.8 %, CL -0.7 %
 
-doctor: 3 notes
+doctor: 5 notes
 note     determination: condition number of the curvature 39.1; no ridge, every quantity determined within a factor 10.
 note     optima: one start: other optima were not looked for.
          what to do: options starts=8 looks from 8 starts.
+note     residual patterns: npd: checked time, prediction, dose, Wt, z(ka, CL) by Wt; no pattern.
 note     tolerance check: at rtol 1e-08 the -2LL changes by 2.2e-05 and the estimates by less than 0.001 SE; rtol 1e-06 is enough.
+note     gradient check: the fit's gradients (differences at fixed modes) agree with differences (at rtol 1e-08) to 0.0014 % (3 directions).
 ```
 
 How to read it:
