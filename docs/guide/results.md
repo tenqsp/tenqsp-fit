@@ -103,6 +103,8 @@ RSE and interval columns are empty. A `note:` line under the table reports a sta
 | `result.trace` | every step of every start: start, iteration, −2LL and the values |
 | `result.doctor()` | the doctor's findings (`.table()` as a DataFrame) |
 | `result.patterns()` | residual patterns: where the fit misses the data systematically |
+| `result.loo()` | leave-one-out cross-validation (PSIS-LOO) with LOO-PIT (below) |
+| `result.ppc()` | posterior predictive checks with statistics of your choice (below) |
 | `result.model()` | the TenQSP model with the fitted values in (below) |
 
 ```python
@@ -376,6 +378,134 @@ the link and the covariates (also data columns the model does not use), and the 
 normal scores by covariate, and says where the fit misses the data systematically. The
 doctor runs it at the end of every fit. See
 [the doctor](doctor.md#residual-patterns).
+
+## Cross-validation and predictive checks
+
+```python
+lo = result.loo()     # held_out=None, draws=400, refit="auto", k=10, samples=100, seed=0
+lo.elpd, lo.se        # expected log predictive density (higher is better) and its SE
+lo.table              # per held-out group: measurements, elpd, pareto_k, how (PSIS, refit, fold)
+lo.pit                # per measurement: its LOO-PIT
+lo.compare(other_lo)  # elpd difference with another model of the same data, with its SE
+lo.plot_k(); lo.plot_pit()
+
+pp = result.ppc({"Cmax": "max", "Tmax": "tmax"})   # n=200, held_out=None, seed=0
+pp.table              # per statistic: data, replicates (median, 90 %), posterior predictive p
+pp.groups             # per group and statistic: the data's quantile among its replicates
+pp.plot()
+```
+
+**What is held out.** Every check says what it holds out, one line in the problem:
+
+```text
+held out ID            # a unit: the default when nothing is written
+held out observation   # each measurement
+held out OCC           # an occasion within a unit (the occasion column)
+held out STUDY         # a column whose groups are whole units: a study, a lab
+```
+
+`held_out=` overrides it for one call. A held-out unit (or study) is predicted as a *new*
+unit: for each draw of the population quantities its own parameter values are integrated
+out, never taken from its own estimates, which saw its data. That is the question "how well
+does the model predict a subject it has not seen". A held-out observation or occasion keeps
+its unit's own values (an occasion's own effect is integrated out): "how well does the
+model predict a unit's next measurement". The two answer different questions and their elpd
+are not comparable with each other; compare models with the same `held_out`.
+
+**PSIS-LOO.** Refitting the model once per held-out group would be exact but slow. Pareto
+smoothed importance sampling (Vehtari, Gelman & Gabry 2017) gets the same from one set of
+draws: each group's draws are reweighted by one over its likelihood, and the largest
+weights smoothed by a generalized Pareto fit. The fit's shape, Pareto k, says whether the
+estimate holds: k ≤ 0.7, it does; above, the group changes the fit so much that the draws
+of the full fit cannot stand in for the fit without it. Those groups are then refitted
+without their data, from the estimates (`refit="auto"`), or, when more groups exceed 0.7
+than there are folds (`k=10`), the whole LOO becomes grouped K-fold cross-validation, which
+then takes fewer refits.
+`refit=True` refits every such group, `refit=False` none (their elpd is then unreliable and
+the printout says so). `lo.table.how` says how each group's elpd was computed.
+
+**The draws.** After `nuts`, the posterior draws (thinned to `draws`). After `laplace`,
+`saem` or `optimize`, `draws` values from the estimates' normal approximation (a
+multivariate t with the covariance of the estimates), weighted by importance sampling to the
+likelihood of the data (and the written priors; a flat prior on the estimation scale where
+none is written). With parameters that vary between units, a draw's likelihood integrates
+every unit's values out, by importance sampling at the units' conditional modes for that
+draw (`samples` draws per unit); this is the costly part, about 0.3 s per draw on the 12
+theophylline subjects, so about 2 minutes for 400 draws. Refits cost a fit each, and a new
+set of draws.
+
+**elpd and p_loo.** `elpd` is the sum over the held-out groups of the log density of each
+group's data predicted without it. Its SE is √G × the SD of the groups' terms. `p_loo`, the
+log density with every group in minus `elpd`, is the effective number of parameters: near
+the number of estimated quantities for held-out units, plus the units' values for held-out
+observations. A `p_loo` much larger than that points to groups the model cannot predict.
+For NONMEM users: a difference in elpd is on the scale of minus half a difference in OFV
+(OFV is −2 log-likelihood), but measured on data each model did not see, so a more flexible
+model is not favoured for its flexibility alone.
+
+**LOO-PIT.** Each measurement's probability integral transform under the prediction made
+without its held-out group: the share of that prediction below the measurement. Under the
+model these values are uniform on (0, 1). `lo.plot_pit()` draws their empirical
+distribution minus the uniform with a 95 % band. A curve above the band at low values
+means observations below the predictions; an S shape, predictions too wide (the error model
+or the spread between units too large); the reverse S, too narrow. A censored measurement's
+value is drawn uniformly below the predicted probability of being under its limit.
+
+**Posterior predictive checks.** Statistics of each held-out group's measurements are
+computed on the data and on `n` replicate data sets with the same design (doses, times,
+covariates): new units for a held-out unit or study, the data's own units (their values
+from the fit) for a held-out observation or occasion; statistics are then by unit. The
+built-in statistics are `max`, `min`, `tmax` (the time of the largest value), `last`,
+`mean` and `auc` (trapezoids), per link; any function of a group's measurements (a frame
+with TIME, DV and link) works too: `{"first": lambda d: d.DV.iloc[0]}`. The default is
+max, tmax and last. A replicated value below its measurement's limit is reported at the
+limit, as the data are. `pp.table` compares the data's median over groups with the
+replicates' (a two-sided posterior predictive p-value); `pp.groups` gives each group's
+quantile among its own replicates, which should be uniform over groups.
+
+For the theophylline fit of the
+[population quickstart](../start/quickstart-population.md) (additive error), and the same
+model with a combined error (`docs/examples/loo.py`):
+
+```text
+loo: held out ID (12 groups), 400 draws ...
+loo: Pareto k > 0.7 for 1 of 12 groups: 1 exact refits, about 87 s (refit=False skips them)
+<LOO of theoph_pop: held out ID (12 units (as new units)), 400 draws from the estimates' normal approximation, importance-weighted
+ elpd -186.7 (SE 15.4), p_loo 9.8
+ Pareto k > 0.7 for 1 units (1): refitted exactly; .table, .pit, .compare(), .plot_k(), .plot_pit()>
+
+>>> loo_comb.compare(loo_add)
+         model        elpd         se  elpd_diff    se_diff
+0  theoph_comb -199.080273  27.736621   0.000000   0.000000
+1   theoph_pop -186.674759  15.438366  12.405514  17.186223
+```
+
+`p_loo` 9.8 is near the 6 estimated quantities. Exact refits without each subject give the
+same elpd as PSIS within 0.3 for every subject; after `nuts` the LOO is −186.8. The
+combined error predicts new subjects no better: the difference, 12.4, is within its SE,
+17.2. With observations held out, `p_loo` is 33.3, the 6 quantities and the 24 values of
+the 12 subjects. Its LOO-PIT is not uniform (KS p = 0.005): the values gather between 0.4
+and 0.8, the observations a little above the middle of their predictions, which are somewhat
+too wide. The [NPDE](#normalised-prediction-distribution-errors-npde) find the same fit
+wanting in the absorption phase.
+
+![LOO-PIT of the theophylline fit](../images/theoph_loo_pit.png)
+
+```text
+<PPC of theoph_pop: held out ID, 200 replicates (new units); 3 statistics, smallest p: Tmax 0.065, C24 0.43, Cmax 0.98; .table, .groups, .plot()>
+  statistic  observed  replicated      lo90      hi90      p
+0      Cmax     8.465    8.453054  7.128714  9.806643  0.980
+1      Tmax     1.135    2.020000  1.525000  3.505250  0.065
+2       C24     1.150    1.428744  0.884722  1.887309  0.430
+```
+
+The data reach their peak earlier than new subjects of the model do (median Tmax 1.1 h
+against 2.0 h), not quite significant with 12 subjects.
+
+![Posterior predictive checks of the theophylline fit](../images/theoph_ppc.png)
+
+The doctor reports on both once they have run: groups with Pareto k > 0.7, a LOO-PIT outside
+its band, and statistics outside their replicates (Holm-adjusted over the statistics).
 
 ## Profile likelihood
 

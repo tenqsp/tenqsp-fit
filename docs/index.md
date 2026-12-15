@@ -50,8 +50,11 @@ print(result)          # estimates, standard errors, and what the doctor found
   bound, shrinkage, and whether the solver's tolerance was tight enough. The passport writes
   all of it, with every default and version, into one document.
 - **Results** as pharmacometricians expect them: a parameter table with standard errors,
-  individual estimates, goodness-of-fit plots, a visual predictive check, profile
+  individual estimates, goodness-of-fit plots, visual predictive checks, NPDE, profile
   likelihoods, NONMEM-style tables, predictions for new regimens, and a results folder.
+- **Model checking**: residual patterns in every diagnosis, leave-one-out cross-validation
+  by subject, occasion or study (PSIS-LOO, with exact refits where it does not hold),
+  LOO-PIT, and posterior predictive checks with statistics of your choice.
 
 ## Where to start
 

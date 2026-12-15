@@ -764,6 +764,56 @@ class Result:
 
         return patterns(self, by=by, bins=bins, residual=residual, n=n, seed=seed)
 
+    def loo(self, *, held_out=None, draws: int = 400, refit="auto", k: int = 10,
+            samples: int = 100, seed: int = 0):  # fmt: skip
+        """Leave-one-out cross-validation (PSIS-LOO), grouped by what is held out
+        (``held_out``: ``"observation"``, the unit column, the occasion column or a column of
+        whole units; by default the problem's ``held out`` line, else the unit). A held-out
+        unit or study is predicted as a new one (its values integrated out); an observation or
+        occasion keeps its unit's values. After ``nuts`` from ``draws`` posterior draws; after
+        ``laplace``, ``saem`` or ``optimize`` from as many draws of the estimates' normal
+        approximation, importance-weighted to the likelihood (``samples`` importance draws per
+        draw for the units' values). Groups with Pareto k > 0.7 are refitted without their
+        data (``refit="auto"``: exactly when they are at most ``k``, else grouped
+        ``k``-fold cross-validation, fewer refits; ``True``: always exactly; ``False``:
+        never). Returns a
+        ``Loo`` (``elpd``, ``se``, ``p_loo``, ``.table``, ``.pit``, ``.compare()``,
+        ``.plot_k()``, ``.plot_pit()``); the doctor then reports on it."""
+        from .loo import loo
+
+        self._loo = loo(self, held_out=held_out, draws=draws, refit=refit, k=k,
+                        samples=samples, seed=seed)  # fmt: skip
+        self._redo_doctor()
+        return self._loo
+
+    def ppc(self, statistics=None, *, held_out=None, n: int = 200, seed: int = 0):
+        """Posterior predictive checks: ``statistics`` of each held-out group's measurements
+        (a built-in name, ``"max"``, ``"min"``, ``"tmax"``, ``"last"``, ``"mean"``, ``"auc"``,
+        per link; or a function of a group's measurements, a frame with TIME, DV and link; a
+        list, or a dict of names to either; default max, tmax and last) on the data and on
+        ``n`` replicates with the same design: new units for a held-out unit or study, the
+        data's units for a held-out observation or occasion (statistics by unit when
+        observations are held out). Returns a ``PPC`` (``.table`` with two-sided posterior
+        predictive p-values, ``.groups``, ``.plot()``); the doctor then reports on it."""
+        from .loo import ppc
+
+        self._ppc = ppc(self, statistics, held_out=held_out, n=n, seed=seed)
+        self._redo_doctor()
+        return self._ppc
+
+    def _redo_doctor(self) -> None:
+        """Add the findings of loo() and ppc() to the doctor's, once it has run."""
+        if getattr(self, "_doctor", None) is None:
+            return
+        from .doctor import Doctor, _checks
+
+        kept = [
+            f
+            for f in self._doctor.findings
+            if f.check not in ("leave-one-out", "predictive checks")
+        ]
+        self._doctor = Doctor(kept + _checks(self), quick=self._doctor.quick)
+
     def profile(self, name: str, *, points: int | None = None, step: float | None = None,
                 level: float = 0.95, scan: bool | None = None, scan_range=None,
                 scan_points: int = 8, values=None):  # fmt: skip
