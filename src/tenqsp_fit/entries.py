@@ -25,6 +25,10 @@ _NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 # a name with labels in brackets: k[S], V[liver, tissue], k[strain]
 _NAME_RE = re.compile(_NAME)
 ENTRY = re.compile(rf"({_NAME})\s*\[\s*({_NAME}(?:\s*,\s*{_NAME})*)\s*\]")
+# an experiment's own quantity in a formula: a name or an entry, '@', the experiment
+OWN = re.compile(
+    rf"(?<![A-Za-z0-9_.])({_NAME})(\s*\[\s*{_NAME}(?:\s*,\s*{_NAME})*\s*\])?@({_NAME})"
+)
 
 
 def entry_name(table: str, labels: tuple[str, ...]) -> str:
@@ -138,6 +142,13 @@ class Formula:
         self.text = text
         self._token: dict[str, str] = {}  # plain name -> entry
 
+        def own(m: re.Match) -> str:  # an experiment's own quantity: kel@mice, k[R]@mice
+            token = f"__x{len(self._token)}__own"
+            self._token[token] = "".join(m.group(0).split())
+            return token
+
+        text = OWN.sub(own, text)
+
         def sub(m: re.Match) -> str:
             labels = tuple(s.strip() for s in m.group(2).split(","))
             token = "__".join((m.group(1), *labels)) + "__entry"
@@ -163,6 +174,56 @@ class Formula:
         return self._f.jax([self._name.get(n, n) for n in names])
 
 
-def formula(text: str) -> Formula:
-    """Read a fit formula; entries (``k[S]``) are names of their own."""
+def formula(text) -> Formula:
+    """Read a fit formula; entries (``k[S]``) and an experiment's own quantities
+    (``kel@mice``) are names of their own. A ``Select`` is returned as it is."""
+    if isinstance(text, Select):
+        return text
     return Formula(text)
+
+
+class Select:
+    """A quantity that differs between experiments (several experiments in one problem): each
+    unit takes the value of its experiment's own quantity (``kel@mice`` for a unit of the
+    experiment mice), or ``default`` (the quantity shared by the others; None: no other
+    experiment reads it, 0 there). ``index``: each unit's experiment (set once the units are
+    built); ``sources``: experiment index -> name."""
+
+    def __init__(self, target: str, sources: dict[int, str], default: str | None,
+                 model_value: bool = False):  # fmt: skip
+        self.target = target
+        self.sources = dict(sources)
+        self.default = default
+        self.index = None
+        rest = f"the model's {default}" if model_value else default
+        self.text = "; ".join(
+            [f"{v} in {v.rsplit('@', 1)[1]}" for v in self.sources.values()]
+            + ([f"{rest} elsewhere"] if default else [])
+        )
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        return ((self.default,) if self.default else ()) + tuple(self.sources.values())
+
+    def jax(self, names):
+        import jax.numpy as jnp
+
+        order = list(names)
+        pos = {n: order.index(n) for n in self.names}
+        sources = list(self.sources.items())
+        default = self.default
+
+        def fn(*vals):
+            idx = jnp.asarray(self.index)
+            out = vals[pos[default]] if default else 0.0
+            for e, n in sources:
+                out = jnp.where(idx == e, vals[pos[n]], out)
+            return out
+
+        return fn
+
+    def __str__(self) -> str:
+        return self.text
+
+    def __repr__(self) -> str:
+        return f"<{self.target}: {self.text}>"

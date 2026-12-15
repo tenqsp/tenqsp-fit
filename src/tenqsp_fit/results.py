@@ -39,6 +39,8 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 
+from .experiments import per_measurement, per_unit
+
 CHI2_95 = 3.841458820694124  # chi-square, 1 degree of freedom, 95 %
 
 
@@ -116,7 +118,8 @@ def sdtab(result, npde=None) -> pd.DataFrame:
             raise ValueError("sdtab: npde= is the result of npde() for this fit.")
         for col in ("EPRED", "pd", "npd", "npde"):
             out[col] = t[col].to_numpy()
-    return out.rename(columns={"unit": _unit_column(result)})
+    out = out.rename(columns={"unit": _unit_column(result)})
+    return per_measurement(out, result.problem, _unit_column(result))
 
 
 def patab(result) -> pd.DataFrame:
@@ -136,7 +139,8 @@ def patab(result) -> pd.DataFrame:
         table.update(cond.occasion_values(x, Z))
     for c in result.problem._covariates():
         table[c] = [u.covariates[c] for u in cond._units]
-    return pd.DataFrame(table).rename(columns={"unit": _unit_column(result)})
+    out = pd.DataFrame(table)
+    return per_unit(out, result.problem, cond).rename(columns={"unit": _unit_column(result)})
 
 
 def write_tables(result, folder, npde=None) -> dict:
@@ -833,7 +837,7 @@ def prior_predictive(problem, *, n: int = 200, seed: int = 0, bins=None,
                      by=None, groups: int | None = None, blq: bool | None = None,
                      regimen=None, times=None, outputs=None, covariates=None,
                      between_units: bool = False,
-                     name: str | None = None):  # fmt: skip
+                     name: str | None = None, experiment: str | None = None):  # fmt: skip
     """What the priors expect, before fitting. Each of ``n`` sets of quantities is drawn from
     the priors (written, or by default as under ``method nuts``).
 
@@ -849,9 +853,12 @@ def prior_predictive(problem, *, n: int = 200, seed: int = 0, bins=None,
     doses) for the typical unit, the median and 95 % interval over the draws, labelled prior.
     ``outputs``, ``covariates`` and ``between_units`` as for ``result.predict``; ``name`` keeps
     the prediction in ``problem.prior_predictions``, and a fit of the problem lists it in its
-    passport. Returns a ``Prediction`` (``.table``, ``.plot()``, ``.draws``)."""
+    passport. Returns a ``Prediction`` (``.table``, ``.plot()``, ``.draws``). ``experiment``:
+    with several experiments, the one whose own values the prediction's unit takes."""
     from .predict import PRIOR, _arguments, _run
 
+    keep = problem
+    problem = problem._lowered()  # several experiments: as one problem
     if times is None:
         for key, value in (("regimen", regimen), ("outputs", outputs),
                            ("covariates", covariates), ("name", name)):  # fmt: skip
@@ -881,10 +888,10 @@ def prior_predictive(problem, *, n: int = 200, seed: int = 0, bins=None,
                                                 between_units=between_units)  # fmt: skip
         pr = _run(problem, objective, xs, PRIOR, rng, regimen=regimen, times=times,
                   outputs=outputs, covariates=covariates, between_units=between_units,
-                  name=name, who="prior_predictive")  # fmt: skip
+                  name=name, who="prior_predictive", experiment=experiment)  # fmt: skip
         pr.draws = pd.DataFrame(xs, columns=names)
         if name is not None:
-            problem.prior_predictions[name] = pr
+            keep.prior_predictions[name] = pr
         return pr
     vp = simulate_vpc(problem.name, objective, xs, rng, bins=bins, percentiles=percentiles,
                       interval=interval, log=log, by=by, blq=blq,

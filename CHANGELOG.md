@@ -5,6 +5,19 @@ versioning; `0.x` releases may change the API.
 
 ## [Unreleased]
 
+### Added
+- **Several experiments in one fit.** An `experiment NAME` line (`p.experiment("name")` in
+  Python) starts an experiment with its own data, units, doses, links and error models; what
+  the fit declares before the first experiment is shared, and what an experiment estimates,
+  fixes or sets itself is its own (`ka@oral` in the results). Each experiment's links have
+  their own error quantities (`conc@iv.additive`) unless an error names a shared one. Every
+  method fits the experiments together, with one −2LL, the sum over them; a formula may read
+  another experiment's quantity (`V = r*Va@first`). The results carry an `EXPERIMENT` column
+  (tables, `individual()`, npde, LOO-PIT), plots and the VPC have a panel per experiment's
+  link, residual patterns are checked by experiment, `predict(experiment=)` predicts for a
+  unit of one experiment, the passport lists each experiment's data, and `held out
+  experiment` holds out whole experiments when nothing in them is their own.
+
 ## [0.7.0] — 2026-12-15
 Model checking: NPDE as the R package npde computes them, a prediction-corrected VPC with
 strata, bins and the fraction below the limit, residual patterns in every diagnosis, and

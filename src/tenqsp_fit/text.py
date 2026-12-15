@@ -33,7 +33,7 @@ _AT_START = re.compile(rf"at\s+{_NAME}\s*=")
 _OPENERS, _CLOSERS = "([{", ")]}"
 KEYWORDS = (
     "fit data unit occasion interpolate held doses observe ignore estimate fix correlate error "
-    "likelihood censor prior method options"
+    "likelihood censor prior method options experiment"
 ).split()
 
 
@@ -265,6 +265,7 @@ def _distribution(text: str, what: str, *, between_units: bool):
 class _Reader:
     def __init__(self, problem: Problem, base: Path | None):
         self.p = problem
+        self.top = problem  # the problem; self.p: it, or the experiment being read
         self.base = base
         self.problems: list[str] = []
 
@@ -326,6 +327,15 @@ class _Reader:
             )
 
     # ------------------------------------------------------------------ one per keyword
+    def st_experiment(self, rest: str, st: _Statement) -> None:
+        if not re.fullmatch(_NAME, rest.strip()):
+            raise _Problem("write experiment <name>, e.g. experiment mice (one word).")
+        name = rest.strip()
+        if name in self.top._experiments:
+            raise _Problem(f"experiment {name} is given twice; one section per experiment.")
+        self.p = self.top.experiment(name)
+        self.p._origin = st.origin
+
     def st_fit(self, rest: str, st: _Statement) -> None:
         raise _Problem("a second 'fit' line; one fit per text.")
 

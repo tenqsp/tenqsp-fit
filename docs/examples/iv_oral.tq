@@ -1,0 +1,26 @@
+model pk
+param ka=1, CL=2, V=20, F=1
+d_t(depot) = -ka*depot
+d_t(centr) = F*ka*depot - CL/V*centr
+observable conc = centr/V
+
+fit iv_oral
+estimate CL ~ lognormal(median=1.5, sdlog=0.3)
+estimate V ~ lognormal(median=15, sdlog=0.3)
+method laplace
+
+experiment iv
+data "iv.csv"
+unit ID
+doses DOSE at t=0 into centr
+observe conc = DV
+error conc ~ combined(0.1, 0.1)
+
+experiment oral
+data "oral.csv"
+unit ID
+doses DOSE at t=0 into depot
+observe conc = DV
+error conc ~ proportional(0.1)
+estimate ka ~ lognormal(median=1, sdlog=0.3)
+estimate F = 0.5 in (0, 1)

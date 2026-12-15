@@ -402,6 +402,7 @@ held out ID            # a unit: the default when nothing is written
 held out observation   # each measurement
 held out OCC           # an occasion within a unit (the occasion column)
 held out STUDY         # a column whose groups are whole units: a study, a lab
+held out experiment    # whole experiments (several experiments in one fit)
 ```
 
 `held_out=` overrides it for one call. A held-out unit (or study) is predicted as a *new*

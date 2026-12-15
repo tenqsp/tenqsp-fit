@@ -87,6 +87,21 @@ def held_out_of(result, held_out=None) -> _Held:
         return _Held("unit", unit, False)
     if not isinstance(h, str):
         raise ValueError(f"held_out is observation or a column name, got {h!r}.")
+    if h in ("experiment", "EXPERIMENT") and getattr(p, "_names", None):  # whole experiments
+        from .experiments import own_quantities
+
+        own = {e: own_quantities(result.names, e) for e in p._names}
+        own = {e: q for e, q in own.items() if q}
+        if own:
+            listed = "; ".join(f"{e}: {', '.join(q)}" for e, q in own.items())
+            raise ValueError(
+                "held out experiment: an experiment's own quantities are known only from its "
+                "own data, so the model cannot predict it without them "
+                f"({listed}). Hold out its units or observations instead; to hold out whole "
+                "experiments, share their error models by name (error conc ~ "
+                "proportional(s)) and estimate nothing in one experiment only."
+            )
+        h = "EXPERIMENT"
     if h == "observation":
         return _Held("observation", h, declared)
     if h == unit:
@@ -501,6 +516,12 @@ def _without(result, rows_drop=None, meas_rows=None):
     from .problem import _Data, _Ignore, _Observe
 
     prob = result.problem
+    if getattr(prob, "_source", None) is not None:  # several experiments: each one's table
+        from .experiments import without
+
+        p = _with_starts(without(prob, rows_drop, meas_rows, HELD_COLUMN), result.estimates)
+        p._options = {**prob._options, "progress": "none", "starts": 1}
+        return p
     p = _with_starts(prob, result.estimates)
     df = prob._data.table.copy()
     if rows_drop is not None:

@@ -69,6 +69,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 
+from .experiments import per_unit
 from .likelihood import Objective
 from .live import default_progress
 from .optimize import (
@@ -471,7 +472,7 @@ class Laplace:
             if n not in table:
                 table[n] = np.asarray(env[n])
         table.update(self._cond.occasion_values(x, Z))
-        return pd.DataFrame(table)
+        return per_unit(pd.DataFrame(table), self._cond.problem, self._cond)
 
     def status(self, x) -> dict:
         """``{unit: "ok" or why its run failed}``, at the typical unit (scores 0)."""

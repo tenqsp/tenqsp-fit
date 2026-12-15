@@ -35,6 +35,11 @@ def _data_lines(prov) -> list[str]:
     """The data file, its column map and the rows left out, from ``problem.provenance()``."""
     if not prov:
         return []
+    if "experiments" in prov:  # several experiments: each one's data
+        out = []
+        for e, pr in prov["experiments"].items():
+            out += [f"experiment {e}: {line}" for line in _data_lines(pr)]
+        return out
     d, rows = prov["data"], prov["rows"]
     out = [f"data file {d['as written']} SHA-256 {d['sha256']}"]
     if d["column map"]:
