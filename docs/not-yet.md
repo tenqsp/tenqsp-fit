@@ -22,6 +22,8 @@ something else.
 | a spread between occasions for a quantity that does not vary between units, or for one entry of a parameter per category | a small spread between units; a formula of the fit for the entry |
 | `gamma`, `beta`, `boxcox`, `student` and `logstudent` under `method saem` | `method laplace` or `nuts` |
 | `boxcox`, `student` and `logstudent` as priors | `normal`, `lognormal`, `gamma`, ... |
+| `method saem` with group levels (`group STUDY, SITE`) | `method laplace` or `nuts` |
+| crossed levels (a laboratory serving several studies), and correlated effects at a group level | nested levels, each with independent effects |
 | mixture models | — |
 | priors on correlations other than LKJ(2) | — |
 | `nuts` sampling a `correlate` block of three or more without an edge (by the Cholesky factor of its correlation matrix) | blocks of two, or `laplace`; see [the limits of `nuts`](methods/nuts.md#limits) |
@@ -43,6 +45,7 @@ something else.
 | the expected standard errors of a planned design, and comparing designs | simulate the design (`result.predict`, or TenQSP) and fit the simulated data |
 | confidence intervals of predictions after `optimize` and `laplace` beyond the standard errors | `result.predict()` gives intervals from the estimates' normal approximation, labelled approximate; after `nuts` they are posterior intervals |
 | the sandwich covariance for `optimize` (one set of parameters) | standard errors from the Hessian; `options se=sandwich` works with `laplace` and `saem` |
+| `result.loo()`, `result.ppc()` and `options se=sandwich` with group levels | the VPC, NPDE and the exact −2LL; standard errors from the Hessian |
 | bootstrap, stochastic simulation and estimation | — |
 
 See also [for NONMEM users](guide/nonmem.md).

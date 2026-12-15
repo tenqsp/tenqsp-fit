@@ -45,7 +45,7 @@ from jax.scipy.stats import norm
 
 from . import entries as E
 from ._jax_setup import use_cache
-from .distributions import Fixed, occasion_arg, occasion_sd, quantile
+from .distributions import Fixed, level_args, level_of, occasion_arg, occasion_sd, quantile
 from .errors import ProblemError
 from .experiments import bare
 from .units import covariate_at
@@ -352,6 +352,25 @@ class Objective:
             for j in range(max(len(u.occasions), 1), n_occ):
                 active[i, q + j * len(iov) : q + (j + 1) * len(iov)] = False
         self.active = active
+        # ... and between the groups of each level above the unit (group STUDY, SITE): one
+        # more score column per level and quantity with a spread there, after all those; a
+        # unit's entry is its group's score (methods that know the groups fill them; without
+        # them the effects are 0, the typical group)
+        self.groups = problem._group_index(units) if hasattr(problem, "_group_index") else None
+        grp_spec = []  # (column after n_scores, varying position, level, kind, value)
+        for j, (lv, _) in enumerate(problem._levels() if self.groups else []):
+            for k, d in enumerate(varying):
+                for level, key, v in level_args(d.dist):
+                    if level != lv:
+                        continue
+                    kind, val = ("const", float(v.value)) if isinstance(v, Fixed) else (
+                        "x", index[f"{d.name}.{key}"])  # fmt: skip
+                    grp_spec.append((len(grp_spec), k, j, key, kind, val))
+        self.group_spec = tuple(grp_spec)
+        self.n_group_cols = len(grp_spec)
+        self.group_names = tuple(
+            f"{varying[k].name}@{self.groups.names[j]}" for _, k, j, _, _, _ in grp_spec
+        )
         occ_spec = []  # (position among the varying, how its SD between occasions is given)
         for k, name, (key, v) in iov:
             if isinstance(v, Fixed):
@@ -362,7 +381,7 @@ class Objective:
         for d in varying:
             args = []
             for k, v in d.dist.args:
-                if k == (occasion_arg(d.dist) or ("",))[0]:
+                if level_of(k) is not None:  # between occasions or groups: below
                     continue
                 if isinstance(v, Fixed):
                     args.append((k, "const", float(v.value)))
@@ -374,6 +393,10 @@ class Objective:
             spec.append((d.name, d.dist.name, args))
 
         occ_of = {k: (key, kind, v) for k, key, kind, v in occ_spec}
+        grp_of: dict[int, list] = {}
+        for c, k, _, key, kind, v in grp_spec:
+            grp_of.setdefault(k, []).append((c, key, kind, v))
+        n_scores = self.n_scores
         iov_pos = {k: j for j, (k, _, _, _) in enumerate(occ_spec)}
 
         def values(x, Z=None, covariates=None, occasion=None):
@@ -407,6 +430,11 @@ class Objective:
                         shift = sd * Z[np.arange(n_units), col]
                     else:
                         shift = sd * Z[:, col]
+                if Z is not None and Z.shape[1] > n_scores and k in grp_of:
+                    for c, key, kind, v in grp_of[k]:  # the unit's groups' effects
+                        sd = occasion_sd(key, v if kind == "const" else x[v])
+                        eff = sd * Z[:, n_scores + c]
+                        shift = eff if shift is None else shift + eff
                 env[name] = jnp.broadcast_to(quantile(dist, a, z, shift), (n_units,))
             for target, fn, names in formulas:
                 env[target] = jnp.broadcast_to(fn(*(env[k] for k in names)), (n_units,))
@@ -949,6 +977,10 @@ class Objective:
             out[f"{name} between occasions"] = (
                 float(1.0 - np.std(z, ddof=1)) if len(z) > 1 else float("nan")
             )
+        if self.groups is not None and Z.shape[1] > self.n_scores:
+            from .groups import shrinkage
+
+            out.update(shrinkage(self, Z))  # per level: CL@STUDY
         return out
 
     def occasion_values(self, x, Z) -> dict:
@@ -984,7 +1016,7 @@ def objective(problem):
     units, the Laplace approximation of it (see ``tenqsp_fit.laplace.Laplace``)."""
     problem = problem._lowered()  # several experiments: as one problem
     if problem._varying():
-        from .laplace import Laplace
+        from .nested import laplace_objective
 
-        return Laplace(problem)
+        return laplace_objective(problem)
     return Objective(problem)

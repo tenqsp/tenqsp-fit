@@ -4,7 +4,8 @@ The measured data in this folder come from published studies and are copied, unc
 the software packages that distribute them. They are not part of tenqsp-fit, and the
 project's Apache-2.0 licence does not cover them. Cite the original studies when you use
 them. The simulated data (`timekill.csv`, made by `make_timekill.py`, and `iv.csv` and
-`oral.csv`, made by `make_iv_oral.py`) are the project's own;
+`oral.csv`, made by `make_iv_oral.py`, and `nested.csv`, made by `make_nested.py`) are the
+project's own;
 `parent_metabolite.csv` is a Monolix demo data set with no study given (see below).
 
 ## theoph.csv: theophylline

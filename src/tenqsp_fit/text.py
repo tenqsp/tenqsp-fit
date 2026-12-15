@@ -32,8 +32,8 @@ _FIT_LINE = re.compile(rf"fit(\s+({_NAME}))?")
 _AT_START = re.compile(rf"at\s+{_NAME}\s*=")
 _OPENERS, _CLOSERS = "([{", ")]}"
 KEYWORDS = (
-    "fit data unit occasion interpolate held doses observe ignore estimate fix correlate error "
-    "likelihood censor prior method options experiment"
+    "fit data unit occasion group interpolate held doses observe ignore estimate fix correlate "
+    "error likelihood censor prior method options experiment"
 ).split()
 
 
@@ -362,6 +362,11 @@ class _Reader:
     def st_occasion(self, rest: str, st: _Statement) -> None:
         self.p.occasion(rest)
         self.p._occasion_origin = st.origin
+
+    def st_group(self, rest: str, st: _Statement) -> None:
+        cols = [c for c in re.split(r"[,\s]+", rest.strip()) if c]
+        self.p.group(*cols)
+        self.p._groups_origin = st.origin
 
     def st_interpolate(self, rest: str, st: _Statement) -> None:
         self.p.interpolate(rest)

@@ -57,9 +57,10 @@ def _fit(problem, *, method=None, progress=None, with_se: bool = True):
             problem = _with_method(problem, "nuts")
         return fit_nuts(problem, progress=progress)
     if name == "laplace":
-        from .laplace import Laplace, fit_laplace
+        from .laplace import fit_laplace
+        from .nested import laplace_objective
 
-        return fit_laplace(problem, Laplace(problem), progress=progress, with_se=with_se)
+        return fit_laplace(problem, laplace_objective(problem), progress=progress, with_se=with_se)
     if name == "saem":
         from .laplace import Laplace
         from .saem import fit_saem

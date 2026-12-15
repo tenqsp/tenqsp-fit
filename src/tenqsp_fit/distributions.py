@@ -11,6 +11,7 @@ varies between units, a formula of estimated quantities and data columns (a cova
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 
 import tenqsp as tq
@@ -125,6 +126,7 @@ SPREAD_ZERO_FAMILIES = ("normal", "lognormal", "logitnormal")
 # (lognormal(median=0.13, sdlog=0.3, sdlog_occasion=0.1)); normal on the same scale as the
 # spread between units, so for the families that are normal on a transformed scale
 OCCASION = "_occasion"
+_LEVEL = re.compile(r"[a-z][a-z0-9_]*")  # a level: occasion, or a group column in lower case
 OCCASION_SPREADS = {
     "normal": ("sd", "var"),
     "lognormal": ("sdlog", "cv"),
@@ -164,10 +166,25 @@ def _make(name: str, kwargs: dict, *, formulas: bool = True) -> Distribution:
     combos = _COMBOS[name]
     known = sorted({k for c in combos for k in c})
     kwargs = dict(kwargs)
-    occasion = [k for k in kwargs if k.endswith(OCCASION)]
-    extra = _occasion_arg(name, occasion, kwargs) if occasion else None
-    for k in occasion:
-        del kwargs[k]
+    by_level: dict[str, list[str]] = {}  # spreads between occasions and groups, per level
+    for k in kwargs:
+        level = level_of(k)
+        if level is not None:
+            by_level.setdefault(level, []).append(k)
+    extra = [_level_arg(name, level, keys, kwargs) for level, keys in by_level.items()]
+    for keys in by_level.values():
+        for k in keys:
+            del kwargs[k]
+    if any(level != OCCASION[1:] for level in by_level):
+        # a spread between groups: a quantity may vary between groups only (its spread
+        # between units held at 0)
+        unit = [k for k in kwargs if k in SPREADS]
+        if not unit:
+            kwargs[OCCASION_SPREADS[name][0]] = Fixed(0.0)
+        elif not isinstance(kwargs[unit[0]], Fixed | str | _Formula):
+            v = _as_float(kwargs[unit[0]], f"{name}: '{unit[0]}'")
+            if v == 0:
+                kwargs[unit[0]] = Fixed(0.0)
     for k in kwargs:
         if k not in known:
             raise TypeError(
@@ -195,29 +212,39 @@ def _make(name: str, kwargs: dict, *, formulas: bool = True) -> Distribution:
         _check(name, k, num)
         args.append((k, v))
     _check_together(name, {k: (v.value if isinstance(v, Fixed) else v) for k, v in args})
-    if extra is not None:
-        args.append(extra)
+    args += sorted(extra, key=lambda a: level_of(a[0]) != OCCASION[1:])  # occasion first
     return Distribution(name, tuple(args))
 
 
-def _occasion_arg(name: str, keys: list, kwargs: dict):
-    """The spread between occasions (``sdlog_occasion=0.1``): one, a number or fix(number),
-    for a family that is normal on some scale; with a spread of the same family."""
+def level_of(key: str) -> str | None:
+    """The level a spread keyword is for: ``sdlog_occasion`` -> occasion, ``cv_site`` ->
+    site; None for any other keyword."""
+    head, sep, level = key.partition("_")
+    if sep and head in SPREADS and _LEVEL.fullmatch(level):
+        return level
+    return None
+
+
+def _level_arg(name: str, level: str, keys: list, kwargs: dict):
+    """A spread between occasions (``sdlog_occasion=0.1``) or between the groups of a level
+    (``sdlog_study=0.2``): one per level, a number or fix(number), for a family that is
+    normal on some scale."""
+    what = "occasions" if level == OCCASION[1:] else f"groups ({level})"
     allowed = OCCASION_SPREADS.get(name)
     if allowed is None:
         raise TypeError(
-            f"{name}: a spread between occasions is for normal, lognormal, logitnormal and "
+            f"{name}: a spread between {what} is for normal, lognormal, logitnormal and "
             f"boxcox (normal on their scale); {name} takes none."
         )
-    written = [f"{a}{OCCASION}" for a in allowed]
+    written = [f"{a}_{level}" for a in allowed]
     for k in keys:
         if k not in written:
             raise TypeError(
                 f"{name}: unknown argument '{k}'.{nearest(k, written)} The spread between "
-                f"occasions: {' or '.join(written)}."
+                f"{what}: {' or '.join(written)}."
             )
     if len(keys) > 1:
-        raise TypeError(f"{name}: give one spread between occasions, not {' and '.join(keys)}.")
+        raise TypeError(f"{name}: give one spread between {what}, not {' and '.join(keys)}.")
     k = keys[0]
     v = kwargs[k]
     if isinstance(v, str | _Formula):
@@ -226,7 +253,7 @@ def _occasion_arg(name: str, keys: list, kwargs: dict):
     if not num > 0:
         raise ValueError(
             f"{name}: '{k}' must be > 0 (got {_num(num)}); leave it out for a quantity that "
-            "does not vary between occasions."
+            f"does not vary between {what}."
         )
     return (k, v if isinstance(v, Fixed) else num)
 
@@ -236,9 +263,20 @@ def occasion_arg(dist: Distribution):
     return next(((k, v) for k, v in dist.args if k.endswith(OCCASION)), None)
 
 
+def level_args(dist: Distribution) -> list[tuple[str, str, object]]:
+    """A distribution's spreads between groups as ``(level, keyword, value)`` (not the one
+    between occasions)."""
+    out = []
+    for k, v in dist.args:
+        level = level_of(k)
+        if level is not None and level != OCCASION[1:]:
+            out.append((level, k, v))
+    return out
+
+
 def between_units_only(dist: Distribution) -> Distribution:
-    """The distribution without its spread between occasions."""
-    return Distribution(dist.name, tuple((k, v) for k, v in dist.args if not k.endswith(OCCASION)))
+    """The distribution without its spreads between occasions and groups."""
+    return Distribution(dist.name, tuple((k, v) for k, v in dist.args if level_of(k) is None))
 
 
 def occasion_sd(key: str, value):
@@ -247,7 +285,7 @@ def occasion_sd(key: str, value):
     lognormal as sqrt(log(1 + cv^2)); a ``var`` as its root."""
     import jax.numpy as jnp
 
-    base = key.removesuffix(OCCASION)
+    base = key.partition("_")[0]
     if base == "cv":
         return jnp.sqrt(jnp.log1p(value**2))
     if base == "var":
@@ -585,16 +623,14 @@ def spreads(name: str, args: dict) -> dict:
     """The other usual ways of stating a distribution's spread, from its arguments (numbers):
     for a lognormal, sdlog, CV and the variance on the log scale (NONMEM's OMEGA)."""
     a = args
-    occ = next((k for k in a if k.endswith(OCCASION)), None)
-    if occ is not None:  # the spread between occasions in the same ways
-        base = occ.removesuffix(OCCASION)
+    occ = next((k for k in a if level_of(k) is not None), None)
+    if occ is not None:  # the spreads between occasions and groups in the same ways
+        base, _, level = occ.partition("_")
         rest = {k: v for k, v in a.items() if k != occ}
         both = spreads(name, rest)
-        within = spreads(name, {**rest, base: a[occ]}) if base in rest else {}
-        if base not in rest:  # written in the other way (sdlog between units, cv here)
-            other = {k: v for k, v in rest.items() if k not in SPREADS}
-            within = spreads(name, {**other, base: a[occ]})
-        return {**both, **{f"{k}{OCCASION}": v for k, v in within.items()}}
+        other = {k: v for k, v in rest.items() if k not in SPREADS and level_of(k) is None}
+        within = spreads(name, {**other, base: a[occ]})
+        return {**both, **{f"{k}_{level}": v for k, v in within.items()}}
     if name == "lognormal":
         sdlog = a["sdlog"] if "sdlog" in a else math.sqrt(math.log1p(a["cv"] ** 2))
         return {"sdlog": sdlog, "cv": math.sqrt(math.expm1(sdlog**2)), "var": sdlog**2}

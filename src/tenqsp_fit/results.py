@@ -137,6 +137,10 @@ def patab(result) -> pd.DataFrame:
             table[n] = np.asarray(env[n])
     if Z is not None and getattr(cond, "iov", ()):
         table.update(cond.occasion_values(x, Z))
+    if getattr(cond, "groups", None) is not None:
+        from .groups import unit_columns
+
+        table.update(unit_columns(cond, Z))
     for c in result.problem._covariates():
         table[c] = [u.covariates[c] for u in cond._units]
     out = pd.DataFrame(table)
@@ -536,6 +540,9 @@ def _conditional(result, n, rng):
                          f"not {method}.")  # fmt: skip
     obj = result.objective
     x = np.asarray(result.x, float)
+    if hasattr(obj, "draws"):  # group levels: the units of a group drawn together
+        Z, _ = obj.draws(obj._u(x), np.asarray(result.modes, float), n, rng)
+        return np.tile(x, (n, 1)), Z
     centre = np.asarray(result.conditional_means if method == "saem" else result.modes, float)
     H = np.asarray(obj.curvature(obj._u(x), np.asarray(result.modes, float)))
     H = (H + np.swapaxes(H, 1, 2)) / 2
@@ -561,7 +568,12 @@ def simulate_studies(name, objective, xs, rng, *, tol=None, scores=None):
     n_units = len(cond.units)
     q = getattr(objective, "q", 0)
     conditional = scores is not None
-    E = np.asarray(scores, float) if conditional else rng.standard_normal((n, n_units, q))
+    if conditional:
+        E = np.asarray(scores, float)
+    elif hasattr(objective, "new_scores"):  # group levels: new groups, shared by their units
+        E = objective.new_scores(rng, n)
+    else:
+        E = rng.standard_normal((n, n_units, q))
     X = jnp.asarray(xs, dtype=jnp.float64)
 
     def one(x, e):
@@ -905,8 +917,8 @@ def _prior_draws(problem, n, seed):
     """The problem's objective, ``n`` sets of its quantities drawn from the priors (one row
     each), and the random generator after the draws."""
     from .errors import ProblemError
-    from .laplace import Laplace
     from .likelihood import Objective
+    from .nested import laplace_objective
     from .optimize import scales
     from .priors import lkj_draw, priors
 
@@ -914,7 +926,7 @@ def _prior_draws(problem, n, seed):
         raise ValueError(f"prior_predictive: n is a positive whole number, got {n!r}.")
     if isinstance(seed, bool) or not isinstance(seed, int | np.integer):
         raise TypeError(f"prior_predictive: seed is a whole number, got {seed!r}.")
-    objective = Laplace(problem) if problem._varying() else Objective(problem)
+    objective = laplace_objective(problem) if problem._varying() else Objective(problem)
     names = list(objective.names)
     x0 = np.asarray(objective.x0, float)
     sc = scales(names, x0, objective.bounds, objective.kinds)

@@ -152,7 +152,19 @@ class Posterior:
         self._at = [(index[p.name], p) for p in self.priors]
         position = {name: k for k, (name, _) in enumerate(cond.varying)}
         self._blocks = [[position[a] for a in c.names] for c in problem._correlations]
-        self.d = self.p + self.n * self.q
+        # with group levels: one standard-normal score per group and quantity with a spread
+        # at its level (non-centred), after the units'; a unit reads its groups' (gidx)
+        gr = getattr(cond, "groups", None)
+        self.r = cond.n_group_cols if gr is not None else 0
+        self.ng = 0
+        if self.r:
+            gidx = np.zeros((self.n, self.r), np.int64)
+            for c, (_, _, j, _, _, _) in enumerate(cond.group_spec):
+                gidx[:, c] = self.ng + gr.index[:, j]
+                self.ng += gr.counts[j]
+            self._gidx = jnp.asarray(gidx)
+        self.qx = self.q + self.r
+        self.d = self.p + self.n * self.q + self.ng
         # the centred scores (between units; occasions' stay non-centred) and the others
         self.centred = centred_columns(problem, cond)
         self._C = jnp.asarray(self.centred, dtype=int)
@@ -160,7 +172,18 @@ class Posterior:
         self._scale_of = [_NORMAL_SCALE[cond.varying[k][1].name] for k in self.centred]
 
     def split(self, flat):
-        return flat[: self.p], flat[self.p :].reshape(self.n, self.q)
+        return flat[: self.p], flat[self.p : self.p + self.n * self.q].reshape(self.n, self.q)
+
+    def _R(self, x):
+        """The correlation of a unit's own scores."""
+        return getattr(self.lap, "_Ru", self.lap._R)(x)
+
+    def zx(self, Z, flat):
+        """Each unit's scores, then its groups' (group levels), from the flat vector."""
+        if not self.r:
+            return Z
+        G = flat[self.p + self.n * self.q :]
+        return jnp.concatenate([Z, G[self._gidx]], axis=1)
 
     def scores(self, x, W):
         """The units' scores Z (laplace's) from the sampled W: the standard-normal E of the
@@ -168,7 +191,7 @@ class Posterior:
         is normal in the centred ones (``Z = (w - location) / scale``)."""
         if not self.q:
             return None
-        R = self.lap._R(x)
+        R = self._R(x)
         if not self.centred:
             return W @ jnp.linalg.cholesky(R).T
         Z = jnp.zeros_like(W)
@@ -203,7 +226,7 @@ class Posterior:
             return 0.5 * jnp.sum(W * W)
         out = 0.5 * jnp.sum(W[:, self._N] ** 2) if self._N.size else 0.0
         Zc = Z[:, self._C]
-        Lc = jnp.linalg.cholesky(self.lap._R(x)[jnp.ix_(self._C, self._C)])
+        Lc = jnp.linalg.cholesky(self._R(x)[jnp.ix_(self._C, self._C)])
         sol = jax.scipy.linalg.solve_triangular(Lc, Zc.T, lower=True)
         _, scale = self.location_scale(x)
         return (out + 0.5 * jnp.sum(sol * sol) + self.n * jnp.sum(jnp.log(jnp.diag(Lc)))
@@ -212,7 +235,7 @@ class Posterior:
     def log_prior(self, x):
         lp = sum(p.log_density(x[i]) for i, p in self._at) if self._at else 0.0
         if self._blocks:
-            R = self.lap._R(x)
+            R = self._R(x)
             for b in self._blocks:
                 lp = lp + lkj_log_density(R[jnp.ix_(jnp.asarray(b), jnp.asarray(b))])
         return lp
@@ -225,8 +248,11 @@ class Posterior:
         u, W = self.split(flat)
         x = to_x(u, self.sc)
         Z = self.scores(x, W)
-        return (0.5 * self.m2ll(x, Z) + self.score_density(x, W, Z) - self.log_prior(x)
-                - _log_jacobian(u, self.sc))  # fmt: skip
+        out = (0.5 * self.m2ll(x, self.zx(Z, flat)) + self.score_density(x, W, Z)
+               - self.log_prior(x) - _log_jacobian(u, self.sc))  # fmt: skip
+        if self.r:  # the groups' scores, standard normal
+            out = out + 0.5 * jnp.sum(flat[self.p + self.n * self.q :] ** 2)
+        return out
 
     def flat(self, x, Z):
         """The flat vector at the quantities x and the units' scores Z."""
@@ -234,8 +260,12 @@ class Posterior:
         if not self.q:
             return u
         xj = jnp.asarray(x, dtype=jnp.float64)
-        R = np.asarray(self.lap._R(xj))
+        R = np.asarray(self._R(xj))
         Z = np.asarray(Z, float)
+        G = np.zeros(self.ng)
+        if self.r:  # each unit's groups' scores, after its own
+            G[np.asarray(self._gidx)] = Z[:, self.q :]
+            Z = Z[:, : self.q]
         W = np.zeros_like(Z)
         N = np.asarray(self._N, int)
         if N.size:
@@ -244,7 +274,7 @@ class Posterior:
         if self.centred:
             loc, scale = (np.asarray(a) for a in self.location_scale(xj))
             W[:, self.centred] = loc + scale * Z[:, self.centred]
-        return np.concatenate([u, W.ravel()])
+        return np.concatenate([u, W.ravel(), G])
 
 
 def _curvature(grad, flat0):
@@ -280,7 +310,7 @@ def _mass(H) -> tuple[np.ndarray, str | None]:
 def fit_nuts(problem, *, progress=None) -> PosteriorResult:
     from numpyro.infer.hmc import hmc
 
-    from .laplace import Laplace, fit_laplace
+    from .laplace import fit_laplace
     from .likelihood import Objective
     from .optimize import fit_optimize
 
@@ -295,7 +325,9 @@ def fit_nuts(problem, *, progress=None) -> PosteriorResult:
 
     # ---- 1. the fast fit
     if problem._varying():
-        lap = Laplace(problem)
+        from .nested import laplace_objective
+
+        lap = laplace_objective(problem)
         say("nuts: the starting point, by laplace (FOCE-I) with the written priors")
         start = fit_laplace(problem, lap, progress="none", with_se=False)
         cond, Z0 = lap._cond, np.asarray(start.modes)
@@ -475,11 +507,11 @@ def _result(problem, post, start, arr, chains, warmup, samples, status, notes, s
         zk = z[:, warm:].reshape(-1, post.d)
 
         def scores(f):
-            return post.scores(to_x(f[: post.p], post.sc), post.split(f)[1])
+            return post.zx(post.scores(to_x(f[: post.p], post.sc), post.split(f)[1]), f)
 
         Zs = np.asarray(jax.vmap(scores)(jnp.asarray(zk)))
         modes = np.median(Zs, axis=0)
-        Zs = Zs.reshape(chains, kept.shape[1], post.n, post.q)
+        Zs = Zs.reshape(chains, kept.shape[1], post.n, post.qx)
     sample_stats = {  # per chain and draw, after warmup (ArviZ's names)
         "diverging": arr["div"][:, warm:].astype(bool),
         "energy": arr["energy"][:, warm:],

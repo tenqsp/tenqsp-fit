@@ -33,6 +33,7 @@ from .distributions import (
     _as_float,
     _formula_text,
     _num,
+    level_args,
     not_a_prior,
     occasion_arg,
 )
@@ -137,7 +138,10 @@ class _Estimate(_Decl):
 
 
 def _spread_zero(dist: Distribution) -> bool:
-    """A distribution whose spread is 0 (or fix(0)): the quantity does not vary."""
+    """A distribution whose spread is 0 (or fix(0)) and that has no spread between groups:
+    the quantity does not vary."""
+    if level_args(dist):
+        return False
     for k, v in dist.args:
         if k in SPREADS:
             num = v.value if isinstance(v, Fixed) else v
@@ -390,6 +394,8 @@ class Problem:
         self._unit: str | None = None
         self._unit_origin: str | None = None
         self._occasion: str | None = None
+        self._groups: list[str] = []  # levels above the unit, outer to inner (group STUDY, SITE)
+        self._groups_origin = None
         self._occasion_origin: str | None = None
         self._interpolate: str | None = None  # None: "next", the default
         self._interpolate_origin: str | None = None
@@ -495,6 +501,45 @@ class Problem:
         if not isinstance(column, str) or not _NAME.fullmatch(column):
             raise ValueError(f"occasion: give one column name, e.g. occasion OCC; got {column!r}.")
         self._occasion = column
+
+    def group(self, *columns: str) -> None:
+        """Levels above the unit, outer to inner: ``p.group("STUDY", "SITE")`` for units
+        within sites within studies (``group STUDY, SITE``). A quantity varies at a level
+        with a spread named after it (``lognormal(median=0.13, sdlog=0.3, sdlog_study=0.2,
+        sdlog_site=0.1)``): on the scale where its family is normal, each study and each site
+        has an effect, shared by everything within it, on top of the unit's own. Each group
+        lies within one group of the level above. ``group experiment, SITE`` takes the
+        experiments as the outer level."""
+        self._groups_origin = None
+        if self._groups:
+            raise ValueError(f"group is given twice ({', '.join(self._groups)} and "
+                             f"{', '.join(map(str, columns))}).")  # fmt: skip
+        if len(columns) == 1 and isinstance(columns[0], list | tuple):
+            columns = tuple(columns[0])
+        if not columns:
+            raise ValueError("group: give the level columns, outer to inner, e.g. group STUDY, "
+                             "SITE.")  # fmt: skip
+        for c in columns:
+            if not isinstance(c, str) or not _NAME.fullmatch(c):
+                raise ValueError(f"group: give column names, e.g. group STUDY, SITE; got {c!r}.")
+        names = [c.lower() for c in columns]
+        twice = sorted({n for n in names if names.count(n) > 1})
+        if twice:
+            raise ValueError(f"group: the level {twice[0]} is given twice (the levels are the "
+                             "columns in lower case).")  # fmt: skip
+        if "occasion" in names:
+            raise ValueError("group: occasions within a unit have their own line, occasion "
+                             "OCC; the group levels are above the unit.")  # fmt: skip
+        if "experiment" in names[1:]:
+            raise ValueError("group: experiment is the outermost level (group experiment, "
+                             "SITE).")  # fmt: skip
+        self._groups = list(columns)
+
+    def _levels(self) -> list[tuple[str, str]]:
+        """The group levels outer to inner as (level, column): the level is the column in
+        lower case; the experiments are the column EXPERIMENT of the merged data."""
+        return [(c.lower(), "EXPERIMENT" if c.lower() == "experiment" else c)
+                for c in self._groups]  # fmt: skip
 
     def held_out(self, what: str) -> None:
         """What cross-validation and predictive checks hold out (``result.loo()``,
@@ -1192,6 +1237,61 @@ class Problem:
     def _varying(self) -> list[_Estimate]:
         return [d for d in self._params if isinstance(d, _Estimate) and d.dist is not None]
 
+    def _group_problems(self, add, df, columns, varying) -> None:
+        """Spreads at levels the group line names, each level with a spread, and the group
+        columns (with the units: a group per unit, nested)."""
+        from .groups import problems as group_problems
+
+        levels = dict(self._levels())
+        used = set()
+        for d in varying.values():
+            for level, key, _ in level_args(d.dist):
+                used.add(level)
+                if level not in levels:
+                    if not levels:
+                        col = level.upper()
+                        add(d, f"{d.name}: {key} is a spread between the groups of a level "
+                            f"{level}, but no group line names it; add: group {col}")  # fmt: skip
+                    else:
+                        hint = nearest(level, list(levels))
+                        add(d, f"{d.name}: {key}: {level} is not a level of the group line "
+                            f"(group {', '.join(self._groups)}).{hint}")  # fmt: skip
+        if not self._groups or self._view_of is not None:
+            return
+        for level, col in levels.items():
+            if level not in used:
+                add(self._groups_origin, f"group: no quantity varies between the groups of "
+                    f"{col}; give one a spread there (estimate CL ~ lognormal(median=..., "
+                    f"sdlog=..., sdlog_{level}=0.2)), or leave {col} out of the group "
+                    "line.")  # fmt: skip
+        if "experiment" in levels and not getattr(self, "_names", None):
+            add(self._groups_origin, "group experiment: the problem has no experiments.")
+            return
+        if self._unit is None:
+            add(self._groups_origin, "group: the groups are groups of units; name the unit "
+                "(unit ID).")  # fmt: skip
+            return
+        if df is None:
+            return
+        cols = list(levels.values())
+        for col in cols:
+            if col not in columns:
+                add(self._groups_origin, f"group: the data have no column '{col}'."
+                    f"{nearest(col, columns)}")  # fmt: skip
+                return
+        group_problems(df, self._unit, cols, add, self._groups_origin or self._data)
+
+    def _group_index(self, units):
+        """The units' groups at each level (``groups.Groups``), or None without a group
+        line."""
+        if not self._groups:
+            return None
+        from .groups import membership
+
+        cols = [c for _, c in self._levels()]
+        return membership(self._data.table, self._unit, [u.id for u in units], cols,
+                          self._levels())  # fmt: skip
+
     def _between_occasions(self) -> list[_Estimate]:
         """The varying quantities with a spread between occasions."""
         return [d for d in self._varying() if occasion_arg(d.dist) is not None]
@@ -1375,6 +1475,8 @@ class Problem:
                     df, self._unit if self._unit in columns else None, self._occasion, add,
                     self._occasion_origin or self._data,
                 )  # fmt: skip
+
+        self._group_problems(add, df, columns, varying)
 
         h = self._held_out
         if h is not None and h != "observation" and h not in (self._unit, self._occasion):
@@ -1569,6 +1671,9 @@ class Problem:
         if self._method is None:
             suggest = "laplace" if varying else "optimize"
             out.append(f"no method; add: method {suggest}")
+        elif self._groups and self._method.name == "saem":
+            add(self._method, "group levels: method saem is not available with them yet; use "
+                "method laplace or nuts.")  # fmt: skip
         elif self._method.name == "optimize" and varying:
             add(
                 self._method,
@@ -1604,6 +1709,10 @@ class Problem:
             if meth not in ("laplace", "saem"):
                 add(None, f"options se=sandwich: for method laplace or saem (it needs each "
                           f"unit's gradient of a population fit), not method {meth}.")  # fmt: skip
+            elif self._groups:
+                add(None, "options se=sandwich: not available with group levels yet (the "
+                    "units of a group are not independent); leave it out for standard errors "
+                    "from the Hessian.")  # fmt: skip
         if not self.estimated():
             out.append("nothing is estimated; add an estimate line.")
         return out
@@ -2133,6 +2242,13 @@ class Problem:
                 + (f", {empty} without linked measurements (not fitted)" if empty else "")
                 + occ,
             )
+            if self._groups and built and self._view_of is None:
+                from .groups import summary_line
+
+                try:
+                    row("groups", summary_line(self._group_index(built)))
+                except (KeyError, ValueError):  # the group columns are checked elsewhere
+                    pass
             changing = self._changing()
             if changing or self._interpolate is not None:
                 how = self._interpolation() + (" (default)" if self._interpolate is None else "")
@@ -2337,6 +2453,8 @@ class Problem:
             lines.append(f"unit {self._unit}")
         if self._occasion is not None:
             lines.append(f"occasion {self._occasion}")
+        if self._groups:
+            lines.append(f"group {', '.join(self._groups)}")
         if self._interpolate is not None:
             lines.append(f"interpolate {self._interpolate}")
         if self._held_out is not None:
@@ -2438,6 +2556,7 @@ class Problem:
             self._data,
             self._unit,
             self._occasion,
+            tuple(self._groups),
             self._interpolate,
             tuple(self._doses),
             self._links,

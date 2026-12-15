@@ -89,6 +89,9 @@ class Experiment(Problem):
     def held_out(self, what):
         self._whole("held out")
 
+    def group(self, *columns):
+        self._whole("group")
+
     def experiment(self, name):
         raise ValueError("an experiment line starts a new experiment; it cannot be inside one.")
 
@@ -143,6 +146,7 @@ def view(top: Problem, e: str) -> Problem:
     v = Problem(top.model, name=top.name)
     v._m = top._m
     v._view_of = e
+    v._groups = list(top._groups)  # the levels its spreads may name (checked on the whole)
     # any experiment's own quantities, named after it (kel@mice): a formula may read them
     v._elsewhere = {f"{d.name}@{f}" for f, x in top._experiments.items()
                     for d in [*x._params, *x._defines]}  # fmt: skip
@@ -203,6 +207,8 @@ class Lowered(Problem):
         own_of = {}  # "kel@mice" -> ("kel", experiment index)
         # held out experiment: whole experiments (the EXPERIMENT column of the merged data)
         self._held_out = EXPERIMENT if top._held_out == "experiment" else top._held_out
+        self._groups = list(top._groups)
+        self._groups_origin = top._groups_origin
         self._held_out_origin = top._held_out_origin
         self._method = top._method
         self._options = top._options
@@ -348,6 +354,22 @@ class Lowered(Problem):
                 where = f"{d.origin}\n" if d.origin else ""
                 out.append(f"{where}'{d.name}' is not a parameter of the model, and no formula "
                            "of this fit uses it.")  # fmt: skip
+        if self._groups:  # the group levels, on the merged data
+
+            def add(decl, message: str) -> None:
+                origin = decl if isinstance(decl, str) or decl is None else decl.origin
+                out.append(f"{origin}\n{message}" if origin else message)
+
+            df = self._data.table
+            self._group_problems(add, df, set(map(str, df.columns)),
+                                 {d.name: d for d in varying})  # fmt: skip
+            if self._options.get("se", "hessian") == "sandwich":
+                add(None, "options se=sandwich: not available with group levels yet (the "
+                    "units of a group are not independent); leave it out for standard errors "
+                    "from the Hessian.")  # fmt: skip
+            if m is not None and m.name == "saem":
+                add(m, "group levels: method saem is not available with them yet; use method "
+                    "laplace or nuts.")  # fmt: skip
         return out
 
     # ------------------------------------------------------------------ the units
@@ -489,6 +511,10 @@ def summary(top: Problem) -> str:
                if line and not line.startswith(("error ", "likelihood ", "censor "))]  # fmt: skip
         for i, line in enumerate(own):
             out.append("  " + f"{'its own' if i == 0 else '':<11}{line}")
+    if low._groups:
+        from .groups import summary_line
+
+        out.append(f"{'groups':<11}{summary_line(low._group_index(units))}")
     out += low._summary_fit()
     return "\n".join(out)
 

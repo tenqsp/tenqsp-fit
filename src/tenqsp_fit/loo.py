@@ -738,6 +738,12 @@ def _pit(result, d: Draws, held, meas, sm, g, seed):
 def loo(result, *, held_out=None, draws: int = DRAWS, refit="auto", k: int = 10,
         samples: int = SAMPLES, seed: int = 0) -> Loo:  # fmt: skip
     """PSIS-LOO of a fit, grouped by what is held out (see the module)."""
+    if getattr(getattr(result.objective, "_cond", None), "groups", None) is not None:
+        raise NotImplementedError(
+            "loo with group levels (group STUDY, SITE) is not available yet: the units of a "
+            "group are not independent, and a held-out unit would be predicted within its "
+            "groups."
+        )
     t0 = time.perf_counter()
     if result.method not in ("nuts", "laplace", "saem", "optimize"):
         raise ValueError(f"loo: not available after method {result.method}.")
@@ -935,6 +941,12 @@ def _statistics(stat_spec, links):
 
 def ppc(result, stats_=None, *, held_out=None, n: int = 200, seed: int = 0) -> PPC:
     """Posterior predictive checks (see the module)."""
+    if getattr(getattr(result.objective, "_cond", None), "groups", None) is not None:
+        raise NotImplementedError(
+            "ppc with group levels (group STUDY, SITE) is not available yet: the units of a "
+            "group are not independent, and a held-out unit would be predicted within its "
+            "groups."
+        )
     from .results import _vpc_tol, simulate_studies
 
     if isinstance(n, bool) or not isinstance(n, int) or n < 20:
