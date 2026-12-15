@@ -47,6 +47,7 @@ from . import entries as E
 from ._jax_setup import use_cache
 from .distributions import Fixed, occasion_arg, occasion_sd, quantile
 from .errors import ProblemError
+from .experiments import bare
 from .units import covariate_at
 
 __all__ = ["Objective", "objective"]
@@ -341,6 +342,12 @@ class Objective:
             + [f"{name}@{j + 1}" for j in range(n_occ) for _, name, _ in iov]
         )
         active = np.ones((len(units), self.n_scores), bool)
+        # an experiment's own varying quantity (imm@mice): only its units have its score
+        own = getattr(problem, "_experiment_of", {})
+        exp_index = getattr(problem, "_experiment_index", None)
+        for k, d in enumerate(varying):
+            if d.name in own and exp_index is not None:
+                active[:, k] = exp_index == own[d.name][1]
         for i, u in enumerate(units):
             for j in range(max(len(u.occasions), 1), n_occ):
                 active[i, q + j * len(iov) : q + (j + 1) * len(iov)] = False
@@ -596,9 +603,9 @@ class Objective:
         self._index = index
         links = []
         for lhs, _, _ in problem._plan().links:
-            f = tq.formula(lhs)
+            f = tq.formula(bare(lhs))  # without its experiment: log10(bact)@mice
             names = list(f.names)
-            transformed = "".join(lhs.split()) not in outputs and needs_floor(lhs)
+            transformed = "".join(bare(lhs).split()) not in outputs and needs_floor(bare(lhs))
             n_max = max((len(u.observations[lhs].times) for u in units if lhs in u.observations),
                         default=0)  # fmt: skip
             idx = np.zeros((n_units, n_max), np.int64)
@@ -933,7 +940,8 @@ class Objective:
         Z = np.asarray(Z, float)
         out = {}
         for k, (name, _) in enumerate(self.varying):
-            out[name] = float(1.0 - np.std(Z[:, k], ddof=1)) if len(Z) > 1 else float("nan")
+            z = Z[self.active[:, k], k]
+            out[name] = float(1.0 - np.std(z, ddof=1)) if len(z) > 1 else float("nan")
         q, m = len(self.varying), len(self.iov)
         for j, name in enumerate(self.iov):
             cols = [q + o * m + j for o in range(self.n_occasions)]
@@ -974,6 +982,7 @@ def objective(problem):
     """-2 log-likelihood of ``problem`` as a JAX function of its estimated quantities (see
     ``Objective``): for an optimizer or sampler of your own. When parameters vary between
     units, the Laplace approximation of it (see ``tenqsp_fit.laplace.Laplace``)."""
+    problem = problem._lowered()  # several experiments: as one problem
     if problem._varying():
         from .laplace import Laplace
 

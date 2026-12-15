@@ -407,12 +407,51 @@ class Problem:
         self._method: _Method | None = None
         self._options: dict = {}
         self._options_origin: str | None = None
+        self._experiments: dict = {}  # name -> Experiment (several experiments in one problem)
+        self._view_of: str | None = None  # an experiment checked alone (experiments.view)
 
     @property
     def prior_predictions(self) -> dict:
         """The named prior predictions (``tf.prior_predictive(p, times=..., name=...)``), by
         name; a fit of this problem lists them in its passport."""
         return self.__dict__.setdefault("_prior_predictions", {})
+
+    # ------------------------------------------------------------------ experiments
+    def experiment(self, name: str):
+        """Start an experiment of its own (several experiments in one problem): ``e =
+        p.experiment("mice")``, then ``e.data(...)``, ``e.unit(...)``, ``e.observe(...)``,
+        ``e.error(...)``, and its own ``e.estimate(...)``, ``e.fix(...)``, formulas and
+        priors. What the problem itself declares is shared by every experiment; a quantity an
+        experiment estimates, fixes or sets itself is its own (``kel@mice`` in the results).
+        The data lines go in the experiments. Asking for an experiment again gives it back."""
+        from .experiments import Experiment, check_name
+
+        name = check_name(name)
+        if name in self._experiments:
+            return self._experiments[name]
+        here = [w for w, v in (("data", self._data), ("unit", self._unit),
+                               ("occasion", self._occasion), ("interpolate", self._interpolate),
+                               ("doses", self._doses), ("observe", self._links),
+                               ("censor", self._censors)) if v]  # fmt: skip
+        if here:
+            raise ValueError(
+                f"experiment {name}: with experiments, the data lines go in the experiments; "
+                f"move {', '.join(here)} below an experiment line."
+            )
+        self._experiments[name] = Experiment(self, name)
+        return self._experiments[name]
+
+    def _data_level(self, what: str) -> None:
+        if self._experiments:
+            raise ValueError(
+                f"{what}: with experiments, each experiment has its own; write it below its "
+                "experiment line (p.experiment(name).{what}(...) in Python)."
+            )
+
+    def _lowered(self):
+        from .experiments import lower
+
+        return lower(self)
 
     # ------------------------------------------------------------------ statements
     def data(self, source, **columns: str) -> None:
@@ -422,6 +461,7 @@ class Problem:
         self._set_data(source, columns)
 
     def _set_data(self, source, columns, *, base: Path | None = None, origin=None) -> None:
+        self._data_level("data")
         if self._data is not None:
             raise ValueError("the data are given twice; give one table.")
         table, sha, path = D.read_table(source, base)
@@ -433,6 +473,7 @@ class Problem:
         """The column naming the experimental unit (a subject, animal, flask or well): rows
         with the same value belong together, and parameters written with a distribution vary
         between units. Without it, all rows are one unit."""
+        self._data_level("unit")
         self._unit_origin = None
         if self._unit is not None:
             raise ValueError(f"the unit is named twice ({self._unit} and {column}).")
@@ -447,6 +488,7 @@ class Problem:
         occasion of each unit has its own effect, drawn from the same distribution, on top of
         the unit's own; it starts at the occasion's first record, and the state carries over
         from the occasion before."""
+        self._data_level("occasion")
         self._occasion_origin = None
         if self._occasion is not None:
             raise ValueError(f"the occasion is named twice ({self._occasion} and {column}).")
@@ -475,6 +517,7 @@ class Problem:
         ``"linear"`` (straight lines between the records). Before a unit's first record its
         first value holds, after the last its last; at a record's time, its own value. A
         covariate constant within each unit is read once per unit, whatever this says."""
+        self._data_level("interpolate")
         self._interpolate_origin = None
         if self._interpolate is not None:
             raise ValueError(f"interpolate is given twice ({self._interpolate} and {how}).")
@@ -498,6 +541,7 @@ class Problem:
         (the dose as a column of the data, given once per unit at time ``at``). A place is a
         compartment or one element of a field over categorical axes, ``"C[phage=a]"``. Doses
         given as columns may take several statements, one per place."""
+        self._data_level("doses")
         if self._m.n_states == 0:
             raise ValueError(f"doses: {formula_model_doses(self._m.name)}")
         if self._doses and not (
@@ -588,6 +632,7 @@ class Problem:
         """Link an observable to the measurements in a data column: ``p.observe("conc",
         "DV")``. ``where`` picks the rows (``"DVID == 1"``). The observable may be a formula of
         observables when the data are on another scale: ``p.observe("log10(bact)", "DV")``."""
+        self._data_level("observe")
         lhs = self._lhs(observable, "observe")
         column = self._column_name(column, "observe")
         where = D.check_condition(where) if where is not None else None
@@ -601,6 +646,7 @@ class Problem:
 
     def ignore(self, column: str = "DV", *, where: str) -> None:
         """Leave some measurements out on purpose: ``p.ignore("DV", where="DVID == 2")``."""
+        self._data_level("ignore")
         column = self._column_name(column, "ignore")
         self._links.append(_Ignore(column, D.check_condition(where)))
 
@@ -975,6 +1021,7 @@ class Problem:
         or a column) is a lower limit as well: a censored value lies between ``above`` and
         ``below`` (Monolix's censoring with a ``LIMIT`` column; ``above=0`` for a
         concentration)."""
+        self._data_level("censor")
         lhs = self._lhs(observable, "censor")
 
         def limit(v, which):
@@ -1155,6 +1202,8 @@ class Problem:
 
     def estimated(self) -> list[str]:
         """The names of the estimated quantities, in the order declared."""
+        if self._experiments:
+            return self._lowered().estimated()
         out = []
         for d in self._params:
             if isinstance(d, _Estimate) and d.dist is None:
@@ -1184,6 +1233,8 @@ class Problem:
     def check(self) -> None:
         """Check that the problem is complete and consistent; raise one error listing every
         problem, each with what to write. ``summary()`` and fitting check first."""
+        if self._experiments:
+            return self._lowered().check()
         problems = self._problems()
         if problems:
             raise ProblemError(problems)
@@ -1249,7 +1300,7 @@ class Problem:
             else:
                 used |= {d.name for d in self._params}  # a function may use any of them
         for d in self._params:
-            if d.name not in m.params and d.name not in used:
+            if d.name not in m.params and d.name not in used and self._view_of is None:
                 add(
                     d,
                     f"'{d.name}' is not a parameter of the model, and no formula of this fit "
@@ -1257,7 +1308,7 @@ class Problem:
                     f"{', '.join(m.params) or '(none)'}.",
                 )
         # names in formulas: estimated or fixed quantities, model parameters, data columns
-        known = fit_names | set(m.params) | columns
+        known = fit_names | set(m.params) | columns | getattr(self, "_elsewhere", set())
         told = set()  # a line that sets every entry of a table is told once per name
         for d in self._defines:
             for n in sorted(E.formula(d.formula).names):
@@ -1283,7 +1334,7 @@ class Problem:
                 add(d, f"{d.name} is both declared here and set by a formula of this fit.")
 
         # varying parameters need a unit; the unit is a column
-        if varying and self._unit is None:
+        if varying and self._unit is None and self._view_of is None:
             col = "ID" if "ID" in columns else "<column>"
             first = next(iter(varying.values()))
             add(first, f"{first.name} varies between units, but no unit is named; add: unit {col}")
@@ -1512,7 +1563,9 @@ class Problem:
                 name = text.split(":")[0].removeprefix("prior ")
                 add(origin.get(name), text)
 
-        # the method suits the problem
+        # the method suits the problem (with experiments: the whole problem, checked there)
+        if self._view_of is not None:
+            return out
         if self._method is None:
             suggest = "laplace" if varying else "optimize"
             out.append(f"no method; add: method {suggest}")
@@ -1704,6 +1757,8 @@ class Problem:
         """The data as the fit reads them: one ``tf.Unit`` per unit, in the order they first
         appear, each with a TenQSP scenario (its doses and the times of its measurements),
         its observations by link and its covariates. Checks the problem first."""
+        if self._experiments:
+            return self._lowered().units()
         self._need_data()
         self.check()
         problems: list[str] = []
@@ -1720,6 +1775,8 @@ class Problem:
         censored link, the limit (LLOQ). Doses set by ADDL are written out one per row.
         ``table().to_csv("data.csv", index=False, na_rep=".")`` writes it for NONMEM-style
         tools (compartments by name)."""
+        if self._experiments:
+            return self._lowered().table()
         rows = []
         units = self.units()
         how = self._interpolation()
@@ -1780,6 +1837,8 @@ class Problem:
         """Where the data came from and what the fit reads of them, as recorded with every
         fit: the file and its SHA-256, the column map, the rows read, measured, dosed and
         left out (with the conditions), the units, and the model and package versions."""
+        if self._experiments:
+            return self._lowered().provenance()
         from . import __version__
 
         self._need_data()
@@ -2018,6 +2077,16 @@ class Problem:
         doses, the units, what is estimated, fixed or kept from the model, and the method
         with its options (defaults marked). Checks the problem first."""
         self.check()
+        if self._experiments:
+            from .experiments import summary
+
+            return _Text(summary(self))
+        out = self._summary_data()
+        out += self._summary_fit()
+        return _Text("\n".join(out))
+
+    def _summary_data(self) -> list[str]:
+        """The summary's first line and its rows on the data, links, doses and errors."""
         m, df = self._m, self._data.table if self._data is not None else None
         unit = self._unit
         n_units = df[unit].nunique() if (df is not None and unit) else 1
@@ -2132,6 +2201,16 @@ class Problem:
                 "errors" if i == 0 and not self._errors else "",
                 f"{lk.lhs}: log-density {what} (written)",
             )
+        return out
+
+    def _summary_fit(self) -> list[str]:
+        """The summary's rows on what is estimated, fixed and kept, priors, method, options."""
+        m = self._m
+        out: list[str] = []
+
+        def row(label: str, text: str) -> None:
+            out.append(f"{label:<11}{text}")
+
         for i, d in enumerate(self._varying()):
             row("varying" if i == 0 else "", f"{d.name} ~ {d.dist}")
         for i, c in enumerate(self._correlations):
@@ -2206,14 +2285,14 @@ class Problem:
         near_zero = self._near_zero()
         if near_zero:
             row("near zero", near_zero)
-        return _Text("\n".join(out))
+        return out
 
     def _near_zero(self) -> str | None:
         """What a smooth floor keeps above 0 (predictions on a log scale, the f of an error
         model other than additive), as the summary and the passport say it; None if
         nothing."""
         floored = [x.lhs for x in self._links if isinstance(x, _Observe)
-                   and _key(x.lhs) not in set(self._m.observables)]  # fmt: skip
+                   and _key(x.lhs.rsplit("@", 1)[0]) not in set(self._m.observables)]  # fmt: skip
         floored += [
             f"f in {e.lhs} ~ {e.model.name}" for e in self._errors if e.model.name != "additive"
         ]
@@ -2239,10 +2318,9 @@ class Problem:
         ]
         return any(name in E.formula(t).names for t in texts)
 
-    def to_text(self, *, model: bool = False) -> str:
-        """The problem as fit text (the part after the model's ``fit`` line). With
-        ``model=True``, the model text first, so the result is one file for ``tf.load``."""
-        lines = [f"fit {self.name}"]
+    def _data_lines(self) -> list[str]:
+        """The data lines of ``to_text``."""
+        lines: list[str] = []
         if self._data is not None:
             if self._data.source is None:
                 lines.append(
@@ -2281,6 +2359,11 @@ class Problem:
                 lines.append(f"ignore {x.column} where {x.where}")
         if self._links or self._data is not None:
             lines.append("")
+        return lines
+
+    def _fit_lines(self) -> list[str]:
+        """The estimate, formula, error, censor and prior lines of ``to_text``."""
+        lines: list[str] = []
         for d in self._defines:  # formulas first (NONMEM's $PK), then what they use
             lines.append(f"{d.name} = {d.formula}")
         for d in self._params:
@@ -2310,6 +2393,14 @@ class Problem:
             lines.append(f"censor {c.lhs}{w} below {_arg(c.below)}{a}")
         for p in self._priors:
             lines.append(f"prior {p.name} ~ {p.dist}")
+        return lines
+
+    def to_text(self, *, model: bool = False) -> str:
+        """The problem as fit text (the part after the model's ``fit`` line). With
+        ``model=True``, the model text first, so the result is one file for ``tf.load``."""
+        lines = [f"fit {self.name}"]
+        lines += self._data_lines()
+        lines += self._fit_lines()
         if self._method is not None or self._options:
             lines.append("")
         if self._method is not None:
@@ -2317,6 +2408,10 @@ class Problem:
             lines.append(f"method {self._method.name}{mo}")
         if self._options:
             lines.append("options " + " ".join(f"{k}={_opt(v)}" for k, v in self._options.items()))
+        for name, ex in self._experiments.items():
+            lines += ["", f"experiment {name}", *ex._data_lines(), *ex._fit_lines()]
+            while lines[-1] == "":
+                lines.pop()
         text = "\n".join(lines).rstrip("\n") + "\n"
         return (self.model.to_text().rstrip("\n") + "\n\n" + text) if model else text
 
@@ -2355,6 +2450,7 @@ class Problem:
             self._priors,
             self._method,
             self._options,
+            tuple((n, e._state()) for n, e in self._experiments.items()),
         )
 
     def __repr__(self) -> str:

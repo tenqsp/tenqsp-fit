@@ -28,6 +28,7 @@ def fit(problem, *, method: str | None = None, progress: str | None = None):
 
 
 def _fit(problem, *, method=None, progress=None, with_se: bool = True):
+    problem = problem._lowered()  # several experiments: as one problem
     if method is not None and method not in METHODS:
         raise ValueError(f"unknown method '{method}'.{nearest(method, METHODS)} Methods: "
                          f"{', '.join(METHODS)}.")  # fmt: skip

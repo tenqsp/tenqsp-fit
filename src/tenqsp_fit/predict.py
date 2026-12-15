@@ -92,7 +92,8 @@ class Prediction:
 
 
 def predict(result, *, regimen=None, times, outputs=None, covariates=None, name=None,
-            n: int = 200, between_units: bool = False, seed: int = 0) -> Prediction:  # fmt: skip
+            n: int = 200, between_units: bool = False, seed: int = 0,
+            experiment=None) -> Prediction:  # fmt: skip
     problem = result.problem
     obj = result.objective
     times, outputs, covariates = _arguments(problem, obj, "predict", "fit", regimen=regimen,
@@ -123,7 +124,7 @@ def predict(result, *, regimen=None, times, outputs=None, covariates=None, name=
             kind = APPROXIMATE
     pr = _run(problem, obj, X, kind, rng, regimen=regimen, times=times, outputs=outputs,
               covariates=covariates, between_units=between_units, name=name,
-              who="predict")  # fmt: skip
+              who="predict", experiment=experiment)  # fmt: skip
     if name is not None:
         result.__dict__.setdefault("_predictions", {})[name] = pr
     return pr
@@ -160,10 +161,33 @@ def _arguments(problem, obj, who, whose, *, regimen, times, outputs, n, seed, co
     return times, outputs, covariates
 
 
+def _row(problem, cond, experiment, who: str) -> int:
+    """The unit whose experiment a new unit belongs to (several experiments in one problem:
+    its own values of the quantities it sets itself); 0 otherwise."""
+    names = getattr(problem, "_names", None)
+    if not names:
+        if experiment is not None:
+            raise ValueError(f"{who}: experiment= is for a problem with experiments.")
+        return 0
+    if experiment is None:
+        if len(names) > 1:
+            raise ValueError(f"{who}: the problem has experiments ({', '.join(names)}); say which "
+                             f"one the prediction is for: experiment={names[0]!r}.")  # fmt: skip
+        experiment = names[0]
+    if experiment not in names:
+        from .errors import nearest
+
+        raise ValueError(f"{who}: no experiment {experiment!r}.{nearest(str(experiment), names)} "
+                         f"Experiments: {', '.join(names)}.")  # fmt: skip
+    cond.problem.units()  # the units' experiments
+    return int(np.flatnonzero(problem._experiment_index == names.index(experiment))[0])
+
+
 def _run(problem, obj, X, kind, rng, *, regimen, times, outputs, covariates, between_units,
-         name, who) -> Prediction:  # fmt: skip
+         name, who, experiment=None) -> Prediction:  # fmt: skip
     """The model run once per row of ``X`` (the quantities) at ``times`` under ``regimen``:
-    the typical unit, and with ``between_units`` a new unit (scores drawn from ``rng``)."""
+    the typical unit, and with ``between_units`` a new unit (scores drawn from ``rng``); with
+    experiments, a unit of ``experiment``."""
     import tenqsp as tq
 
     cond = getattr(obj, "_cond", obj)
@@ -186,13 +210,14 @@ def _run(problem, obj, X, kind, rng, *, regimen, times, outputs, covariates, bet
 
     n_units = len(cond.units)
     covs = {k: jnp.full(n_units, v) for k, v in covariates.items()} or None
+    row = _row(problem, cond, experiment, who)
 
     def typical(x):
-        return fs(cond._model_params(x, None, covs)[:1])
+        return fs(cond._model_params(x, None, covs)[row : row + 1])
 
     def new_unit(x, e):
         Z = jnp.broadcast_to(e @ jnp.linalg.cholesky(obj._R(x)).T, (n_units, q))
-        return fs(cond._model_params(x, Z, covs)[:1])
+        return fs(cond._model_params(x, Z, covs)[row : row + 1])
 
     runs = {"typical": jax.jit(jax.vmap(typical))}
     if between_units:
@@ -227,6 +252,10 @@ def _run(problem, obj, X, kind, rng, *, regimen, times, outputs, covariates, bet
         rows.append(pd.DataFrame({"time": times, "output": o, **cols}))
     table = pd.concat(rows, ignore_index=True)
     label = name or ("prior prediction" if kind == PRIOR else "prediction")
+    if experiment is None and getattr(problem, "_names", None):
+        experiment = problem._names[0]
+    if experiment is not None:
+        label = f"{label} ({experiment})" if name is None else label
     return Prediction(name=label, kind=kind, table=table, n=len(X), failed=failed,
                       between_units=between_units, regimen=_regimen_text(regimen),
                       covariates=covariates)  # fmt: skip

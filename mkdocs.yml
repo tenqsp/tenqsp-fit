@@ -62,6 +62,7 @@ nav:
   - Guide:
       - The data: guide/data.md
       - Estimates, distributions and errors: guide/estimates.md
+      - Several experiments in one fit: guide/experiments.md
       - While a fit runs: guide/running.md
       - Results: guide/results.md
       - The doctor and the passport: guide/doctor.md
