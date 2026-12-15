@@ -5,6 +5,13 @@ versioning; `0.x` releases may change the API.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-15
+Model checking: NPDE as the R package npde computes them, a prediction-corrected VPC with
+strata, bins and the fraction below the limit, residual patterns in every diagnosis, and
+leave-one-out cross-validation (PSIS-LOO by observation, unit, occasion or study, with exact
+refits where it does not hold), LOO-PIT and posterior predictive checks. The VPC of a
+censored link no longer draws data percentiles below the limit. Needs TenQSP 0.9.6.
+
 ### Added
 - **Cross-validation and predictive checks.** `result.loo()` gives PSIS-LOO (Vehtari, Gelman
   & Gabry 2017) grouped by what is held out: a new `held out` line in the problem
