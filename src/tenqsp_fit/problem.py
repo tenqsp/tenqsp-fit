@@ -1671,9 +1671,6 @@ class Problem:
         if self._method is None:
             suggest = "laplace" if varying else "optimize"
             out.append(f"no method; add: method {suggest}")
-        elif self._groups and self._method.name == "saem":
-            add(self._method, "group levels: method saem is not available with them yet; use "
-                "method laplace or nuts.")  # fmt: skip
         elif self._method.name == "optimize" and varying:
             add(
                 self._method,

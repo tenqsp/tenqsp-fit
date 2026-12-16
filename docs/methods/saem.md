@@ -71,6 +71,36 @@ priors.
 During the exploration a spread or an error SD falls by at most 5 % per iteration
 (simulated annealing), so the chains explore before the population values settle.
 
+## Group levels
+
+With [variability between studies and sites](../guide/estimates.md#variability-between-studies-and-sites)
+(`group STUDY, SITE`) the units of a study share its effects, so the studies (the outermost
+groups), not the units, are independent. The latent values are then centred: a study's is
+the typical value plus its effect, \(\theta_s = m^* + \text{sd\_study}\,\gamma_s\), a site's
+its effect, and a unit's \(\phi_i - \theta_{s(i)} - \theta_{t(i)}\), with \(m^*\) the units'
+mean typical value. A unit's value is the sum along its groups, the same model as before; but
+the typical value is now learnt from the studies, where the data determine it, rather than
+from the units, against which a shift of every study's effect costs almost nothing.
+
+- **Simulation.** A unit's scores are proposed with the kernels above, each accepted on the
+  unit's own data with its groups' effects held; the Laplace proposal is the unit's given its
+  groups' effects. A study's groups' effects are proposed from their distribution and by a
+  random walk on all of them together, accepted on the study's data.
+- **Maximization** with a parameter expansion (PX-EM): jointly with the population values,
+  each group's latent value may shift by \(\delta\) while its children (its inner groups, or
+  its units) shift by \(-\delta\). No unit's value changes, so neither does the data's
+  likelihood, but an offset that the sites carry for their study, or the units for their
+  site, moves to where the expected log-density puts it; without it SAEM crawls along these
+  directions. The chains' latent values move with the best shift.
+- **Chains.** As many per unit as give 50 chains of the units in all and also of the
+  studies: the studies' latent values alone give the M step of the spread between studies,
+  so with few studies there are many chains (with 6 studies, 9 per unit), and the fit costs
+  more than without group levels.
+- **Starts.** Every replicate starts the spreads at levels no lower than written: a spread
+  started small keeps its groups' latent values small, and the spread with them.
+- **−2LL and standard errors** by importance sampling and Louis' formula per study, all its
+  sites' and units' scores drawn together.
+
 ## Results
 
 - **−2LL by importance sampling.** At the estimates of each replicate, \(p(y_i)\) by
