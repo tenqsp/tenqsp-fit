@@ -147,6 +147,11 @@ def passport(result) -> Passport:
         lines.append(f"near zero: {near_zero}")
     if getattr(result, "with_priors", None) is not None:
         lines.append("written priors used: the estimates are the posterior mode")
+    for f in getattr(p, "_factors", []):
+        lines.append(
+            f"prior factor {f.factor}: a soft constraint multiplied into the priors "
+            f"of the quantities it reads, not the prior of {f.factor.expression}"
+        )
     sections.append(("The run", lines))
 
     # the likelihood contract

@@ -297,7 +297,8 @@ class _Reader:
     # the problem's lists, to tag new declarations with their line
     def _lists(self):
         p = self.p
-        return [p._links, p._params, p._correlations, p._defines, p._errors, p._censors, p._priors]
+        return [p._links, p._params, p._correlations, p._defines, p._errors, p._censors, p._priors,
+                p._factors]  # fmt: skip
 
     def _count(self):
         return [len(x) for x in self._lists()]

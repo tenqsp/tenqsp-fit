@@ -37,6 +37,7 @@ can be kept.
 | `error conc ~ additive(s)` (s estimated once) | `p.error("conc", tf.additive("s"))` |
 | `likelihood conc: <log-density>` | `p.likelihood("conc", "<log-density>")`, or a Python function (below) |
 | `prior ke ~ lognormal(median=0.08, sdlog=0.5)` | `p.prior("ke", tf.lognormal(median=0.08, sdlog=0.5))` |
+| `prior t_half = log(2)/ke ~ lognormal(median=6, sdlog=0.3)` | `p.prior("t_half = log(2)/ke", tf.lognormal(median=6, sdlog=0.3))` |
 | `predict cmax = max(conc) from 0 to 24 with dose 4` | `p.predict("cmax", "max(conc)", times=(0, 24), dose=4)` |
 | `method nuts chains=4` | `p.method("nuts", chains=4)` |
 | `method nuts centred=CL,V` | `p.method("nuts", centred=["CL", "V"])` |

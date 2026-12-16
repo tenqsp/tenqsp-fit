@@ -17,6 +17,13 @@ versioning; `0.x` releases may change the API.
   link, residual patterns are checked by experiment, `predict(experiment=)` predicts for a
   unit of one experiment, the passport lists each experiment's data, and `held out
   experiment` holds out whole experiments when nothing in them is their own.
+- **A prior on a formula.** `prior t_half = log(2)/ke ~ lognormal(median=6, sdlog=0.3)`
+  multiplies the formula's density into the priors of the quantities it reads.
+  - It is used with `optimize` and `laplace` (posterior mode) and with `nuts`.
+  - It is a soft constraint, not the formula's prior; the printout and the passport say so.
+  - A named one is a named prediction: `tf.prior_predictive(problem, summaries=True)` shows
+    the prior it actually gives beside the one written. The prior draws are resampled by its
+    weight.
 - **Named predictions.** A `predict` line names one number from the model's curves:
   `predict cmax = max(conc) from 0 to 24 with dose 4` (`p.predict(...)`, or
   `tf.summary(...)` with any regimen). The functions are `min`, `max`, `tmin`, `tmax`, `auc`,

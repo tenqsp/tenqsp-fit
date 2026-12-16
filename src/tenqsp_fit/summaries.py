@@ -243,6 +243,28 @@ class Summary:
             curves.values()))),)).copy()  # fmt: skip
 
 
+@dataclasses.dataclass
+class FactorSummary:
+    """A named prior factor (``prior t_half = log(2)/ke ~ ...``) as a named prediction: its
+    formula of the estimated quantities, computed from each draw without running the model;
+    beside it the factor as written."""
+
+    factor: object  # priors.Factor
+
+    @property
+    def name(self) -> str:
+        return self.factor.name
+
+    @property
+    def expression(self) -> str:
+        return self.factor.expression
+
+    outputs: tuple = ()
+
+    def text(self) -> str:
+        return f"prior {self.factor}"
+
+
 def _time_below(y, t, c):
     """The time each row of ``y`` (at times ``t``) spends below ``c``: whole intervals, and
     the part of an interval that crosses ``c`` found by a straight line."""
@@ -284,6 +306,9 @@ def resolved(problem, summaries: list[Summary], who: str) -> list[Summary]:
 
     out = []
     for s in summaries:
+        if isinstance(s, FactorSummary):
+            out.append(s)
+            continue
         owner = problem._experiments.get(s.experiment, problem) if s.experiment else problem
         doses = list(owner._doses) or list(problem._doses)
         if s.regimen is None and s.dose is not None:
@@ -328,6 +353,9 @@ class Summaries:
                 continue
             line = (f"  {r['name']} = {r['expression']}: median {r['median']:.4g}, 95 % "
                     f"{r['2.5 %']:.4g} to {r['97.5 %']:.4g}")  # fmt: skip
+            if pd.notna(r.get("as written 2.5 %", math.nan)):
+                line += (f"; the factor as written 95 % {r['as written 2.5 %']:.4g} to "
+                         f"{r['as written 97.5 %']:.4g}")  # fmt: skip
             if "contraction" in r and pd.notna(r.get("prior 2.5 %")):
                 line += (f"; prior 95 % {r['prior 2.5 %']:.4g} to {r['prior 97.5 %']:.4g}, "
                          f"contraction {r['contraction']:.2f}")  # fmt: skip
@@ -353,6 +381,9 @@ def chosen(problem, summaries, who: str) -> list[Summary]:
     """The named predictions asked for: True (the problem's), a list of names (the
     problem's) and ``Summary`` objects."""
     own = {s.name: s for s in getattr(problem, "_summaries", [])}
+    for f in getattr(problem, "_factors", []):
+        if f.factor.named:
+            own[f.name] = FactorSummary(f.factor)
     if summaries is True:
         if not own:
             raise ValueError(f"{who}: the problem has no predict lines; write one (predict "
@@ -388,7 +419,7 @@ def check_outputs(problem, summaries: list[Summary], who: str) -> None:
 
     known = list(problem._m.observables)
     for s in summaries:
-        for o in s.outputs:
+        for o in s.outputs:  # a prior factor reads no output
             if o not in known:
                 raise ValueError(
                     f"{who}: predict {s.name}: '{o}' is not an observable of the "
@@ -414,7 +445,22 @@ def compute(problem, obj, X, kind, rng, summaries, *, covariates, who, last) -> 
 
     values, failed = {}, {}
     groups: dict = {}
+    quantity = [s for s in summaries if isinstance(s, FactorSummary)]
+    if quantity:
+        import jax
+        import jax.numpy as jnp
+
+        from .priors import factors
+
+        terms = {f.name: (fn, idx) for f, fn, idx in factors(problem, list(obj.names))}
+        for s in quantity:
+            fn, idx = terms[s.name]
+            v = np.asarray(jax.vmap(lambda x, fn=fn, idx=idx: fn(*[x[i] for i in idx]))(
+                jnp.asarray(X, dtype=jnp.float64)), float)  # fmt: skip
+            values[s.name], failed[s.name] = v, int(np.sum(~np.isfinite(v)))
     for s in summaries:
+        if isinstance(s, FactorSummary):
+            continue
         key = (id(s.regimen), repr(s.covariates), s.experiment)
         groups.setdefault(key, []).append(s)
     for group in groups.values():
@@ -469,6 +515,11 @@ def table(summaries, values, failed, kind, prior=None) -> pd.DataFrame:
             log = len(ok) > 1 and len(pk) > 1 and np.all(ok > 0) and np.all(pk > 0)
             wp, wq = _width(ok, log), _width(pk, log)
             row["contraction"] = 1.0 - wp / wq if wq and math.isfinite(wq) and wq > 0 else math.nan
+        if isinstance(s, FactorSummary):  # the factor as written, beside the prior it gives
+            from .priors import draw
+
+            w = draw(s.factor.dist, np.random.default_rng(0), 4000)
+            row["as written 2.5 %"], row["as written 97.5 %"] = np.percentile(w, [2.5, 97.5])
         rows.append(row)
     return pd.DataFrame(rows)
 

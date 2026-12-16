@@ -167,6 +167,7 @@ def view(top: Problem, e: str) -> Problem:
     )
     v._correlations = [c for c in top._correlations if not (set(c.names) & own)]
     v._priors = [p for p in top._priors if _prior_target(p.name) not in own] + list(ex._priors)
+    v._factors = list(top._factors)
     v._method = top._method
     v._options = top._options
     return v
@@ -270,6 +271,7 @@ class Lowered(Problem):
         self._likelihoods = likelihoods
         self._censors = censors
         self._priors = priors
+        self._factors = list(top._factors)
         self._correlations = list(top._correlations)
         self._experiment_of = own_of
         self._unit = UNIT

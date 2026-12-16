@@ -245,6 +245,15 @@ class _Prior(_Decl):
 
 
 @dataclass
+class _Factor(_Decl):
+    factor: object  # priors.Factor
+
+    @property
+    def name(self) -> str:
+        return self.factor.name
+
+
+@dataclass
 class _Method(_Decl):
     name: str
     options: dict
@@ -411,6 +420,7 @@ class Problem:
         self._censors: list[_Censor] = []
         self._priors: list[_Prior] = []
         self._summaries: list = []  # predict lines (``tenqsp_fit.summaries.Summary``)
+        self._factors: list[_Factor] = []  # priors on formulas (``priors.Factor``)
         self._method: _Method | None = None
         self._options: dict = {}
         self._options_origin: str | None = None
@@ -1166,9 +1176,33 @@ class Problem:
         for k, v in dist.args:
             if k in SPREADS and (v.value if isinstance(v, Fixed) else v) == 0:
                 raise ValueError(f"prior {name}: '{k}' must be > 0 (a prior needs a spread).")
+        if isinstance(name, str) and _is_expression(name):
+            self._factor(name, dist)
+            return
         if any(p.name == name for p in self._priors):
             raise ValueError(f"prior {name}: given twice.")
         self._priors.append(_Prior(name, dist))
+
+    def _factor(self, text: str, dist: Distribution) -> None:
+        """A prior factor on a function of the estimated quantities (``priors.Factor``):
+        ``t_half = log(2)/ke`` (named) or ``CL/V``."""
+        import tenqsp as tq
+
+        from .priors import Factor
+
+        if getattr(self, "_parent", None) is not None:
+            raise ValueError("a prior on a formula (a prior factor) is for the whole problem; "
+                             "write it above the first experiment line.")  # fmt: skip
+        m = re.fullmatch(r"\s*([A-Za-z_]\w*)\s*=(?!=)\s*(.+?)\s*", text, re.S)
+        name, expr, named = (m[1], m[2], True) if m else (" ".join(text.split()), text.strip(),
+                                                           False)  # fmt: skip
+        try:
+            tq.formula(expr)
+        except Exception as e:  # noqa: BLE001 - TenQSP's own message says what is wrong
+            raise ValueError(f"prior {text.strip()}: cannot read the formula: {e}") from None
+        if any(f.name == name for f in self._factors):
+            raise ValueError(f"prior {name}: given twice.")
+        self._factors.append(_Factor(Factor(name, expr.strip(), dist, named)))
 
     def method(self, name: str, **options) -> None:
         """How to fit: ``"optimize"`` (one set of parameters), ``"laplace"`` (parameters that
@@ -1667,6 +1701,21 @@ class Problem:
                 if o not in known:
                     add(s, f"predict {s.name}: '{o}' is not an observable of the model."
                         f"{nearest(o, known)} Observables: {', '.join(known)}.")  # fmt: skip
+        # prior factors read estimated quantities
+        est_names = list(self.estimated())
+        from .priors import factor_quantity
+
+        for f in self._factors:
+            reads = f.factor.reads()
+            bad = [n for n in reads if factor_quantity(self, est_names, n) is None]
+            if bad or not reads:
+                add(f, f"prior {f.factor}: {', '.join(bad) or 'it'} "
+                    f"{'is' if len(bad) == 1 else 'are'} not estimated; a prior on a formula "
+                    "reads estimated quantities (a varying parameter stands for its median or "
+                    f"mean). Estimated: {', '.join(est_names) or '(none)'}.")  # fmt: skip
+            if f.name in est_names:
+                add(f, f"prior {f.factor}: the name {f.name} is an estimated quantity's; "
+                    "name the formula otherwise.")  # fmt: skip
         # priors name estimated quantities
         est = set(self.estimated())
         for p in self._priors:
@@ -1713,9 +1762,9 @@ class Problem:
             why = refusal(self)
             if why:
                 add(self._method, why)
-            if self._priors:
+            if self._priors or self._factors:
                 add(
-                    self._priors[0],
+                    (self._priors or self._factors)[0],
                     "method saem does not use priors yet; use method laplace "
                     "(the posterior mode) or nuts.",
                 )
@@ -2398,8 +2447,12 @@ class Problem:
             sc = scales(names, x0, bounds, self._kinds(names))
             shown = [f"{p.name} ~ {p}" for p in priors(self, names, x0, sc, defaults=True)[0]]
             shown += [f"corr({', '.join(c.names)}) ~ LKJ(2) (default)" for c in self._correlations]
+            shown += [f"{f.factor}  (a factor: a soft constraint on {f.factor.expression}, not "
+                      "its prior)" for f in self._factors]  # fmt: skip
         else:
             shown = [f"{p.name} ~ {p.dist}" for p in self._priors]
+            shown += [f"{f.factor}  (a factor: a soft constraint on {f.factor.expression}, not "
+                      "its prior)" for f in self._factors]  # fmt: skip
             if shown:
                 shown[-1] += "  (used: the estimates are the posterior mode)"
         for i, text in enumerate(shown):
@@ -2532,6 +2585,8 @@ class Problem:
             lines.append(f"censor {c.lhs}{w} below {_arg(c.below)}{a}")
         for p in self._priors:
             lines.append(f"prior {p.name} ~ {p.dist}")
+        for f in self._factors:
+            lines.append(f"prior {f.factor}")
         mine = getattr(self, "_exp", None)
         owner = getattr(self, "_parent", self)
         for s in owner._summaries:
@@ -2593,6 +2648,7 @@ class Problem:
             self._likelihoods,
             self._censors,
             self._priors,
+            [str(f.factor) for f in self._factors],
             [t.text() for t in self._summaries],
             self._method,
             self._options,
@@ -2675,3 +2731,13 @@ def _dose_record(e: dict) -> dict:
         "II": e["interval"] if steady else 0.0,
         "CMT": e["target"],
     }
+
+
+_QUANTITY = re.compile(r"[A-Za-z_]\w*(\[[^\]]*\])?(\.\w+)?")
+
+
+def _is_expression(name: str) -> bool:
+    """A prior's left side that is a formula (a prior factor), not a quantity's name
+    (``ke``, ``CL.median``, ``k[R]``, ``corr(ka, CL)``)."""
+    s = name.strip()
+    return not (_QUANTITY.fullmatch(s) or s.startswith("corr("))

@@ -150,6 +150,9 @@ class Posterior:
             raise ValueError("; ".join(problems))
         index = {n: i for i, n in enumerate(self.names)}
         self._at = [(index[p.name], p) for p in self.priors]
+        from .priors import factors
+
+        self._factors = factors(problem, list(self.names))
         position = {name: k for k, (name, _) in enumerate(cond.varying)}
         self._blocks = [[position[a] for a in c.names] for c in problem._correlations]
         # with group levels: one standard-normal score per group and quantity with a spread
@@ -233,7 +236,10 @@ class Posterior:
                 + jnp.sum(jnp.log(jnp.abs(scale))))  # fmt: skip
 
     def log_prior(self, x):
+        from .priors import factor_log_density
+
         lp = sum(p.log_density(x[i]) for i, p in self._at) if self._at else 0.0
+        lp = lp + factor_log_density(self._factors, x)
         if self._blocks:
             R = self._R(x)
             for b in self._blocks:
