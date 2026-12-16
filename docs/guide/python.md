@@ -12,6 +12,7 @@ can be kept.
 | `data "theoph.csv" with ID=Subject, TIME=Time` | `p.data("theoph.csv", ID="Subject", TIME="Time")`, or `p.data(df)` for a pandas DataFrame |
 | `unit ID` | `p.unit("ID")` |
 | `occasion OCC` | `p.occasion("OCC")` |
+| `group STUDY, SITE` | `p.group("STUDY", "SITE")` |
 | `interpolate previous` | `p.interpolate("previous")` |
 | `held out STUDY` | `p.held_out("STUDY")` |
 | `experiment iv` (then its own lines) | `e = p.experiment("iv")`, then `e.data(...)`, `e.unit(...)`, `e.estimate(...)`, ... ([several experiments](experiments.md)) |

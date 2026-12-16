@@ -248,6 +248,58 @@ values per occasion (`CL@1`, `CL@2`, ...), and `result.shrinkage` the shrinkage 
 occasion effects (`CL between occasions`), pooled over the occasions the units have. With
 occasions, the units run on TenQSP's native backend, as other fits do.
 
+## Variability between studies and sites
+
+When the units come in groups (subjects in sites, sites in studies), a parameter can vary
+between the groups of each level as well as between the units. Name the levels, outer to
+inner, on a `group` line, and give the parameter a spread at each level that should have one,
+named after the level (its column in lower case):
+
+```text
+unit ID
+group STUDY, SITE
+estimate CL ~ lognormal(median=1, sdlog=0.2, sdlog_study=0.2, sdlog_site=0.1)
+estimate V ~ lognormal(median=10, sdlog=0.2)       # varies between units only
+```
+
+Each group then has its own effect, shared by everything in it: on the log scale,
+\(\log \mathrm{CL}_i = \log \mathrm{median} + \text{sdlog\_study}\, \gamma_{s} +
+\text{sdlog\_site}\, \gamma_{t} + \text{sdlog}\, z_i\) for unit \(i\) in site \(t\) of
+study \(s\), with every \(\gamma\) and \(z\) standard normal and independent (nested random
+effects; NONMEM has no direct form for them, Monolix and nlme do). The spreads are estimated
+like any other, `CL.sdlog_study` and `CL.sdlog_site` in the results, and can be fixed or given
+a prior. A parameter with spreads at the levels and none between units leaves out `sdlog`
+(it is then `sdlog=fix(0)`).
+
+| Family | Spread at the level STUDY |
+|---|---|
+| `lognormal` | `sdlog_study` or `cv_study` |
+| `normal` | `sd_study` or `var_study` |
+| `logitnormal` | `sdlogit_study` |
+
+There can be any number of levels (`group REGION, STUDY, SITE`). The levels are nested: a
+unit belongs to one group of each level, and a group to one group of the level above, so a
+site number used in two studies is a data error (give the sites labels of their own). Crossed
+levels (the same laboratory serving several studies) are not supported. With [several
+experiments](experiments.md), `group experiment, SITE` takes the experiments as the outer
+level; the sites of each experiment are then its own, so they may be numbered alike.
+
+```python
+fit = tf.fit(tf.load("nested.tq"))
+print(fit.estimates)                     # CL.sdlog, CL.sdlog_study, CL.sdlog_site, ...
+print(fit.group_effects())               # one row per group: its score and its effect
+```
+
+`laplace` integrates each outermost group (a study, with its sites and units) at once; its
+cost grows with the units in a study, and with the cube of the groups' effects in one study.
+`nuts` samples the groups' effects with the units'. `saem` does not fit group levels yet.
+The doctor warns about a level with fewer than five groups: the data then say little about
+its spread, and a prior or a fixed value is better than an estimate on its own.
+`result.individual()` and the tables give each unit's groups and their scores
+(`z(CL@STUDY)`), `result.shrinkage` the shrinkage per level (`CL@STUDY`), and the VPC and
+`predict` draw a new study's and site's effects for a new unit. The example is
+`examples/nested.tq`.
+
 ## Parameters per category
 
 A model parameter with one value per category, such as `param k[strain] = {S: 1e-8, R: 1e-10}`

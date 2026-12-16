@@ -148,6 +148,11 @@ values:
 2     3  0.545603  0.141746  2.317006  0.040494  0.084964
 ```
 
+With [group levels](estimates.md#variability-between-studies-and-sites) each row also has
+the unit's group at each level and its groups' scores (`z(CL@STUDY)`), and
+`result.group_effects()` gives one row per group and quantity: the level, the group, its
+score, its effect on the normal scale (the score times the level's spread) and its units.
+
 After `method saem`, `result.individual(kind="mean")` gives the conditional means from its
 chains instead of the modes. After `method optimize` there are no per-unit values: one set
 fits all, and `result.individual()` says so.
@@ -156,7 +161,8 @@ fits all, and `result.individual()` says so.
 
 FOCE-I's −2LL is an approximation. `result.exact_m2ll()` after `method laplace` computes the
 −2LL at the estimates by importance sampling around each unit's conditional mode, with its
-Monte Carlo standard error and the lowest effective sample size of a unit:
+Monte Carlo standard error and the lowest effective sample size of a unit (with group
+levels: of an outermost group, sampled with everything in it):
 
 ```text
 (355.50, 0.071, 862)

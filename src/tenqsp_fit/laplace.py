@@ -472,6 +472,9 @@ class Laplace:
             if n not in table:
                 table[n] = np.asarray(env[n])
         table.update(self._cond.occasion_values(x, Z))
+        from .groups import unit_columns
+
+        table.update(unit_columns(self._cond, Z))  # with group levels
         return per_unit(pd.DataFrame(table), self._cond.problem, self._cond)
 
     def status(self, x) -> dict:

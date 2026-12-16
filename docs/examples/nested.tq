@@ -1,0 +1,16 @@
+model oral
+param ka=1, CL=1, V=10
+d_t(depot) = -ka*depot
+d_t(centr) = ka*depot - CL/V*centr
+observable conc = centr/V
+
+fit nested
+data "nested.csv"
+unit ID
+group STUDY, SITE
+doses DOSE at t=0 into depot
+observe conc = DV
+estimate ka = 1, V = 10
+estimate CL ~ lognormal(median=1, sdlog=0.2, sdlog_study=0.2, sdlog_site=0.1)
+error conc ~ proportional(0.1)
+method laplace

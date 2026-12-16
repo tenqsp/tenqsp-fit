@@ -17,6 +17,8 @@ found with its numbers, and what to do.
   an RSE above 50 % (others); partners with a correlation above 0.9 named.
 - **several optima**: starts ending more than 0.1 apart in -2LL.
 - **at a bound, a spread near 0**; **shrinkage** above 30 %.
+- **few groups**: a spread between the groups of a level (``group STUDY, SITE``) with fewer
+  than ``FEW_GROUPS`` (5) groups: it rests on that many values.
 - **few occasions**: a spread between occasions with fewer than ``FEW_OCCASIONS`` (10) units
   observed on two occasions or more: the data hardly tell it from the spread between units
   and the residual error.
@@ -76,6 +78,7 @@ SPREAD_ZERO = 0.01  # a spread (sd, sdlog, cv, sdlogit) below this; a var below 
 SHRINKAGE = 0.30
 CENTRED_SHRINKAGE = 0.20  # below this, a parameter's units are well determined: centred
 FEW_OCCASIONS = 10  # units with two occasions or more, below which a spread between them is weak
+FEW_GROUPS = 5  # groups of a level, below which a spread between them is weak
 FAILED_SHARE = 0.01  # failed runs above this share of the fit's runs: a warning
 TIGHTEN = 100.0  # the tolerance and gradient checks run at rtol / TIGHTEN
 TOL_M2LL = 0.1  # tolerance check: largest change of -2LL
@@ -171,6 +174,7 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
         out += _spreads(result)
         out += _shapes(result)
         out += _occasions(result)
+        out += _few_groups(result)
         out += _shrinkage(result)
         out += _failed(result)
         out += profile_findings(getattr(result, "_profiles", {}) or {})
@@ -573,22 +577,25 @@ def _bounds(result) -> list[Finding]:
 
 
 def _spreads(result) -> list[Finding]:
-    from .distributions import SPREADS
+    from .distributions import SPREADS, level_of
 
     out = []
     for vname, _ in getattr(getattr(result, "objective", None), "varying", ()) or ():
         for key in SPREADS:
             name = f"{vname}.{key}"
-            if f"{name}_occasion" in result.estimates:
-                v = result.estimates[f"{name}_occasion"]
-                if v < (SPREAD_ZERO**2 if key == "var" else SPREAD_ZERO):
-                    out.append(Finding(
-                        "spread near 0", "warning",
-                        f"{name}_occasion is {v:.3g}: {vname} hardly varies between "
-                        "occasions; its interval is unreliable this close to 0 (a boundary).",
-                        f"consider leaving out {key}_occasion ({vname} the same on every "
-                        "occasion of a unit).",
-                    ))  # fmt: skip
+            for full, v in result.estimates.items():  # between occasions, or groups
+                level = level_of(full[len(vname) + 1 :]) if full.startswith(f"{name}_") else None
+                if level is None or not v < (SPREAD_ZERO**2 if key == "var" else SPREAD_ZERO):
+                    continue
+                where = "occasions" if level == "occasion" else f"the groups of {level}"
+                same = ("on every occasion of a unit" if level == "occasion"
+                        else f"in every group of {level}")  # fmt: skip
+                out.append(Finding(
+                    "spread near 0", "warning",
+                    f"{full} is {v:.3g}: {vname} hardly varies between {where}; its interval "
+                    "is unreliable this close to 0 (a boundary).",
+                    f"consider leaving out {key}_{level} ({vname} the same {same}).",
+                ))  # fmt: skip
             if name not in result.estimates:
                 continue
             v = result.estimates[name]
@@ -700,6 +707,32 @@ def _occasions(result) -> list[Finding]:
         "residual error.",
         "check the occasion column, or leave out the spread between occasions.",
     )]  # fmt: skip
+
+
+def _few_groups(result) -> list[Finding]:
+    """A level whose spread rests on few groups (fewer than FEW_GROUPS)."""
+    obj = getattr(result, "objective", None)
+    cond = getattr(obj, "_cond", obj)
+    gr = getattr(cond, "groups", None)
+    if gr is None:
+        return []
+    out = []
+    for j, (col, count) in enumerate(zip(gr.names, gr.counts, strict=True)):
+        if count >= FEW_GROUPS:
+            continue
+        names = [f"{cond.varying[k][0]}.{key}" for _, k, jj, key, kind, _ in cond.group_spec
+                 if jj == j and kind == "x"]  # fmt: skip
+        if not names:
+            continue
+        out.append(Finding(
+            "few groups", "warning",
+            f"{', '.join(names)}: the spread between the groups of {col} rests on "
+            f"{count} group{'s' if count != 1 else ''}; with fewer than {FEW_GROUPS} the data "
+            "say little about it, and its estimate and interval are unreliable.",
+            f"a written prior on it (prior {names[0]} ~ lognormal(median=..., sdlog=...)), or "
+            "fix it at a value you can defend and say so.",
+        ))  # fmt: skip
+    return out
 
 
 def _may_be_negative(s: tuple) -> bool:

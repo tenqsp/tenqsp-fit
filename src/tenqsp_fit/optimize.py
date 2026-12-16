@@ -554,7 +554,7 @@ class Result:
         )
 
     def _also(self, name: str) -> str:
-        from .distributions import Fixed, spreads
+        from .distributions import Fixed, level_of, spreads
 
         varying = getattr(getattr(self, "objective", None), "varying", ())
         for vname, dist in varying:
@@ -574,16 +574,17 @@ class Result:
                 return ""
             if key not in other:
                 return ""
-            occasion = key.endswith("_occasion")  # the same spread: between units, or occasions
+            # the same spread (between units, occasions, or the groups of a level) in its
+            # other ways
+            level = level_of(key)
 
             def text(k, v):
-                k = k.removesuffix("_occasion")
+                k = k.partition("_")[0]
                 return f"cv {100 * v:.3g} %" if k == "cv" else f"{k} {v:.4g}"
 
             return ", ".join(
-                text(k, v) for k, v in other.items()
-                if k != key and k.endswith("_occasion") == occasion
-            )  # fmt: skip
+                text(k, v) for k, v in other.items() if k != key and level_of(k) == level
+            )
         return ""
 
     def model(self, unit=None):
@@ -655,11 +656,14 @@ class Result:
         from .saem import Runs, importance_m2ll
 
         obj = self.objective
-        u = obj._u(np.asarray(self.x, float))
-        H = obj.curvature(u, self.modes)
-        cov = np.linalg.inv(H)
-        value, se, ess = importance_m2ll(Runs(obj), self.x, [(np.asarray(self.modes), cov)],
-                                         samples, seed)  # fmt: skip
+        if hasattr(obj, "importance"):  # group levels: per outermost group
+            value, se, ess = obj.importance(self.x, self.modes, samples, seed)
+        else:
+            u = obj._u(np.asarray(self.x, float))
+            H = obj.curvature(u, self.modes)
+            cov = np.linalg.inv(H)
+            value, se, ess = importance_m2ll(Runs(obj), self.x, [(np.asarray(self.modes), cov)],
+                                             samples, seed)  # fmt: skip
         self.exact = (value, se, float(np.min(ess)))
         self.ess_units = ess
         if getattr(self, "_doctor", None) is not None:  # add the comparison to its findings
@@ -689,6 +693,18 @@ class Result:
                 "unit's values and covariates)."
             )
         return self.objective.individual(self.x, self.modes)
+
+    def group_effects(self) -> pd.DataFrame:
+        """With group levels (``group STUDY, SITE``): one row per group and quantity with a
+        spread at its level, at the conditional modes: the level, the group, the quantity, its
+        normal score ``z`` and its ``effect`` (the score times the spread, on the scale where
+        the family is normal: log for a lognormal), and the group's units."""
+        cond = getattr(self.objective, "_cond", self.objective)
+        if getattr(cond, "groups", None) is None or getattr(self, "modes", None) is None:
+            raise ValueError("group_effects: the fit has no group levels (group STUDY, SITE).")
+        from .groups import effects
+
+        return effects(cond, self.x, self.modes)
 
     def tables(self, folder=None, *, npde=None) -> dict:
         """NONMEM-style tables: ``{"sdtab": per measurement (DV, PRED, IPRED, IWRES,
