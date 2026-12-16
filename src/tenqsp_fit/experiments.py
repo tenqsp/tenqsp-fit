@@ -367,9 +367,6 @@ class Lowered(Problem):
                 add(None, "options se=sandwich: not available with group levels yet (the "
                     "units of a group are not independent); leave it out for standard errors "
                     "from the Hessian.")  # fmt: skip
-            if m is not None and m.name == "saem":
-                add(m, "group levels: method saem is not available with them yet; use method "
-                    "laplace or nuts.")  # fmt: skip
         return out
 
     # ------------------------------------------------------------------ the units

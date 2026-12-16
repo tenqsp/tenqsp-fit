@@ -22,7 +22,6 @@ something else.
 | a spread between occasions for a quantity that does not vary between units, or for one entry of a parameter per category | a small spread between units; a formula of the fit for the entry |
 | `gamma`, `beta`, `boxcox`, `student` and `logstudent` under `method saem` | `method laplace` or `nuts` |
 | `boxcox`, `student` and `logstudent` as priors | `normal`, `lognormal`, `gamma`, ... |
-| `method saem` with group levels (`group STUDY, SITE`) | `method laplace` or `nuts` |
 | crossed levels (a laboratory serving several studies), and correlated effects at a group level | nested levels, each with independent effects |
 | mixture models | — |
 | priors on correlations other than LKJ(2) | — |

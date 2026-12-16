@@ -168,8 +168,6 @@ def test_the_group_line_is_checked():
         tf.Problem(p.model).group("SITE", "experiment")
     with pytest.raises(FitTextError, match="group is for the whole problem"):
         tf.Problem.from_text(LIN + "fit x\nexperiment a\ngroup SITE\n")
-    with pytest.raises(ProblemError, match="method saem is not available with them yet"):
-        lin_problem(df, ["study", "site"], method="saem").check()
     p = lin_problem(df, ["study", "site"])
     p.options(se="sandwich")
     with pytest.raises(ProblemError, match="se=sandwich: not available with group levels"):
@@ -236,3 +234,22 @@ def test_nuts_agrees_with_laplace():
         assert med[n] == pytest.approx(lap.estimates[n], rel=0.15)
     Z = np.asarray(r.unit_scores)
     assert Z.shape[-1] == 3  # the unit's score, then its study's and its site's
+
+
+@pytest.mark.slow
+def test_saem_agrees_with_laplace():
+    """saem reaches the exact optimum of the linear normal model (its -2LL by importance
+    sampling, checked against the closed form), every replicate included: with few studies
+    the split between studies and sites is flat, the case where plain SAEM drifts."""
+    levels = ["study", "site"]
+    df = nested_table(levels, units=4)
+    lap = tf.fit(lin_problem(df, levels))
+    r = tf.fit(lin_problem(df, levels, method="saem"))
+    best = exact_m2ll(df, levels, dict(zip(r.names, r.x, strict=True)))
+    assert best < lap.m2ll + 0.1  # laplace is exact here: its -2LL is the minimum
+    assert abs(r.m2ll - best) < 4 * r.m2ll_se + 0.05
+    for _, row in r.starts.iterrows():
+        x = {n: row[n] for n in r.names}
+        assert exact_m2ll(df, levels, x) < lap.m2ll + 1.0
+    assert r.individual().shape[0] == df.ID.nunique()
+    assert "z(E0@STUDY)" in r.individual().columns

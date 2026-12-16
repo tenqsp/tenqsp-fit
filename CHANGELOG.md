@@ -24,10 +24,11 @@ versioning; `0.x` releases may change the API.
   effect, shared by its units. Nesting is checked against the data; `group experiment, SITE`
   takes the experiments as the outer level. `laplace` integrates each outermost group at
   once (the exact marginal likelihood for a linear normal model, checked with three and four
-  levels) and `nuts` samples the groups' effects. `result.group_effects()` lists each
-  group's effect; the tables, `individual()` and the shrinkage show them per level; the VPC
-  and `predict` draw new groups for new units; the doctor warns about a level with fewer than
-  five groups.
+  levels), `nuts` samples the groups' effects, and `saem` fits them with centred latent
+  values and a parameter-expanded M step (its −2LL and standard errors per outermost
+  group). `result.group_effects()` lists each group's effect; the tables, `individual()`
+  and the shrinkage show them per level; the VPC and `predict` draw new groups for new
+  units; the doctor warns about a level with fewer than five groups.
 
 ## [0.7.0] — 2026-12-15
 Model checking: NPDE as the R package npde computes them, a prediction-corrected VPC with

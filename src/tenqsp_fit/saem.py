@@ -60,7 +60,7 @@ import numpy as np
 from scipy.special import gammaln, logsumexp
 
 from . import entries as E
-from .distributions import OCCASION, SPREADS, occasion_sd
+from .distributions import OCCASION, SPREADS, level_of, occasion_sd
 from .laplace import INNER_MAXITER
 from .live import default_progress
 from .optimize import (
@@ -159,6 +159,40 @@ def refusal(problem) -> str | None:
     return None
 
 
+def unit_loc_scale(obj):
+    """``loc_scale(x)``: each unit's typical value and spread (units, scores) on the scale
+    where its family is normal; an occasion's typical value is 0 and its spread the spread
+    between occasions."""
+    cond = obj._cond
+    n, q = obj.n, cond.n_scores
+    kinds = [GAUSSIAN[d.name] for _, d in obj.varying]
+    vnames = [v for v, _ in obj.varying]
+    index = {nm: i for i, nm in enumerate(obj.names)}
+    # an occasion's latent value is its effect on the transformed scale, mean 0, SD the
+    # spread between occasions (Monolix's phi_ik = phi_i + kappa_ik)
+    occ = []
+    for vname, dist in obj.varying:
+        for k, v in dist.args:
+            if k.endswith(OCCASION):
+                occ.append((k, float(v.value) if hasattr(v, "value") else index[f"{vname}.{k}"],
+                            hasattr(v, "value")))  # fmt: skip
+    n_occ = cond.n_occasions
+
+    def loc_scale(x):
+        e0 = cond._unit_values(x, jnp.zeros((n, q)))
+        e1 = cond._unit_values(x, jnp.ones((n, q)))
+        m = jnp.stack([_h(k, e0[v]) for k, v in zip(kinds, vnames, strict=True)], axis=1)
+        s = jnp.stack([_h(k, e1[v]) for k, v in zip(kinds, vnames, strict=True)], axis=1)
+        if occ:
+            sd = jnp.stack([occasion_sd(k, v if const else x[v]) for k, v, const in occ])
+            s_occ = jnp.broadcast_to(jnp.tile(sd, n_occ), (n, n_occ * len(occ)))
+            m = jnp.concatenate([m, jnp.zeros_like(s_occ)], axis=1)
+            s = jnp.concatenate([s, s_occ], axis=1)  # m is 0 there
+        return m, s - m
+
+    return loc_scale
+
+
 class Runs:
     """Every unit's -2 log-likelihood and predictions at population values X (b, p) and
     normal scores Z (b, c, n, q): one batched run of the units for all b x c sets."""
@@ -196,33 +230,12 @@ class Engine(Runs):
         cond = self.cond
         self.sc = obj.scales
         n, q = self.n, self.q
-        kinds = [GAUSSIAN[d.name] for _, d in obj.varying]
-        vnames = [v for v, _ in obj.varying]
         index = {nm: i for i, nm in enumerate(obj.names)}
-        # an occasion's latent value is its effect on the transformed scale, mean 0, SD the
-        # spread between occasions (Monolix's phi_ik = phi_i + kappa_ik)
-        occ = []
-        for vname, dist in obj.varying:
-            for k, v in dist.args:
-                if k.endswith(OCCASION):
-                    occ.append((k, float(v.value) if hasattr(v, "value") else index[f"{vname}.{k}"],
-                                hasattr(v, "value")))  # fmt: skip
-        n_occ = cond.n_occasions
+        loc_scale = getattr(obj, "loc_scale", None) or unit_loc_scale(obj)
         mask = jnp.asarray(self.active, dtype=jnp.float64)  # (n, q)
-
-        def loc_scale(x):  # each unit's typical value and spread on the transformed scale
-            e0 = cond._unit_values(x, jnp.zeros((n, q)))
-            e1 = cond._unit_values(x, jnp.ones((n, q)))
-            m = jnp.stack([_h(k, e0[v]) for k, v in zip(kinds, vnames, strict=True)], axis=1)
-            s = jnp.stack([_h(k, e1[v]) for k, v in zip(kinds, vnames, strict=True)], axis=1)
-            if occ:
-                sd = jnp.stack([occasion_sd(k, v if const else x[v]) for k, v, const in occ])
-                s_occ = jnp.broadcast_to(jnp.tile(sd, n_occ), (n, n_occ * len(occ)))
-                m = jnp.concatenate([m, jnp.zeros_like(s_occ)], axis=1)
-                s = jnp.concatenate([s, s_occ], axis=1)  # m is 0 there
-            return m, s - m
-
         self.loc_scale = loc_scale
+        # each unit's (or with group levels: each outermost group's) sum of per-unit terms
+        self.unit_sum = getattr(obj, "unit_sum", lambda v: v)
 
         batched = self._terms
 
@@ -240,7 +253,7 @@ class Engine(Runs):
                 if isinstance(v, float):
                     i = index[f"{vname}.{k}"]
                     spec_x.add(i)
-                    if k in SPREADS or k.endswith(OCCASION):
+                    if k in SPREADS or k.endswith(OCCASION) or level_of(k):
                         spreads.append(i)
                 elif isinstance(v, str):
                     import tenqsp as tq
@@ -408,6 +421,21 @@ class Engine(Runs):
         self.runs_per_sweep = KERNELS[0] + KERNELS[1] + KERNELS[2] * q + KERNELS[3]
 
     # ------------------------------------------------------------------ steps
+    def initial_scale(self, replicates, chains):
+        """The random walks' first steps, per chain and unit."""
+        return jnp.full((replicates, chains, self.n), 0.5)
+
+    def prior_step(self, U, S1, S2, Phi):
+        """The M step of the distributions between units, from the statistics S1, S2: the
+        population values (U), the statistics and the chains' latent values (with group
+        levels, ``saem_groups``, a shift of the latent values changes them)."""
+        return self._newton_prior(U, S1, S2), S1, S2, Phi
+
+    def to_units(self, Z):
+        """Scores as the results show them: each unit's (with group levels, see
+        ``saem_groups``, each unit's followed by its groups')."""
+        return Z
+
     def sweep(self, X, Z, L, preds, scale, key, M, Lh):
         self.runs += self.runs_per_sweep
         return self._sweep(X, Z, L, preds, scale, key, M, Lh, tol=self.cond._tol0)
@@ -574,10 +602,19 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
     sc = obj.scales
     bounds_written = user_bounds(problem, names)
     t_start = time.perf_counter()
-    eng = Engine(obj)
+    if getattr(obj, "groups", None) is not None:  # group levels: per outermost group
+        from .saem_groups import GroupEngine, view
+
+        V = view(obj)
+        eng = GroupEngine(V)
+    else:
+        V, eng = obj, Engine(obj)
     n, q, p = eng.n, eng.q, eng.p
     Rn = int(mo["replicates"])
-    C = int(mo.get("chains") or max(1, int(np.ceil(CHAINS_IN_ALL / n))))
+    # chains per unit: CHAINS_IN_ALL chains of the units in all; with group levels also of
+    # the outermost groups, whose latent values alone give the M step of their spreads
+    units = getattr(eng, "n_units", n)
+    C = int(mo.get("chains") or max(1, int(np.ceil(CHAINS_IN_ALL / min(units, n)))))
     K1, K2 = int(mo["explore"]), int(mo["smooth"])
     seed = int(opts.get("seed", 0))
     rng = np.random.default_rng(seed)
@@ -591,6 +628,12 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
     U_start, redrawn = draw_starts(problem, runs, x0, sc, rng, Rn, pool)
     pool.shutdown()
     Rn = len(U_start)
+    # spreads at levels start no lower than written: started small, SAEM keeps the groups'
+    # latent values small and the spread with them (on a flat likelihood it stays there)
+    lv = getattr(eng, "level_idx", [])
+    if lv:
+        U_start = np.array(U_start, float)
+        U_start[:, lv] = np.maximum(U_start[:, lv], to_u(x0, sc)[lv])
 
     trace: list[tuple] = []
     steps = np.zeros(Rn, int)
@@ -607,7 +650,7 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
         Xj = jnp.asarray(X)
         Z = jnp.zeros((Rn, C, n, q))
         L, preds = eng.F(Xj, Z)
-        scale = jnp.full((Rn, C, n), 0.5)
+        scale = eng.initial_scale(Rn, C)
         Phi = eng.phi_of(Xj, Z)
         S1 = S2 = None
         M = Lh = None
@@ -631,7 +674,8 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
             S1, S2 = eng.stats(Phi, S1, S2, g)
             U_old = U.copy()
             Uj = jnp.asarray(U)
-            Uj = eng._newton_prior(Uj, S1, S2)  # the distributions between units: exact
+            # the distributions between units: exact
+            Uj, S1, S2, Phi = eng.prior_step(Uj, S1, S2, Phi)
             Ue = eng._newton_error(Uj, preds)  # the error: its M step, approached by g
             U = np.asarray(Uj, float).copy()
             if eng.err_idx:
@@ -710,8 +754,8 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
     ess_units, draws = [], []
     for r in range(Rn):  # proposals: the chains, and each unit's mode and FOCE-I curvature
         u_r = obj._u(state["X"][r])
-        modes_r = obj.search(u_r, means[r])
-        lap = (modes_r, np.linalg.inv(obj.curvature(u_r, modes_r)))
+        modes_r = V.search(u_r, means[r])
+        lap = (modes_r, np.linalg.inv(V.curvature(u_r, modes_r)))
         v, se, ess, first, more = importance_m2ll(
             eng, state["X"][r], [lap, (means[r], covs[r])], samples, draws=True
         )
@@ -748,7 +792,7 @@ def fit_saem(problem, obj, *, progress=None, with_se=True):
                     shrinkage=shrink, objective=obj, notes=notes,
                     m2ll_se=float(ses[best]), ess=float(ess_min[best]),
                     ess_units=np.asarray(ess_units[best]),
-                    foce_m2ll=float(foce), conditional_means=means[best],
+                    foce_m2ll=float(foce), conditional_means=eng.to_units(means[best]),
                     se_from=_se_from(se_draws, se_mc,
                                      problem._options.get("se", "hessian") == "sandwich"),
                     saem={"chains": C, "explore": state["explore"], "smooth": K2,
@@ -828,8 +872,8 @@ class Louis:
 
         def c_link(u, preds):  # (n,): the data's part of each unit's C at one draw
             xu = to_x(u, sc)
-            return sum(jnp.sum(eng.cond._link_terms(lk, xu, f), axis=1)
-                       for lk, f in zip(links, preds, strict=True))  # fmt: skip
+            return eng.unit_sum(sum(jnp.sum(eng.cond._link_terms(lk, xu, f), axis=1)
+                                    for lk, f in zip(links, preds, strict=True)))  # fmt: skip
 
         def c_prior(u, phi):  # (n,): the latent values' part
             return eng.prior_terms(to_x(u, sc), phi[None])[0]

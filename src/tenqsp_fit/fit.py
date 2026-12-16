@@ -62,12 +62,13 @@ def _fit(problem, *, method=None, progress=None, with_se: bool = True):
 
         return fit_laplace(problem, laplace_objective(problem), progress=progress, with_se=with_se)
     if name == "saem":
-        from .laplace import Laplace
+        from .nested import laplace_objective
         from .saem import fit_saem
 
         if method is not None and method != problem._method.name:
             problem = _with_method(problem, "saem")
-        return fit_saem(problem, Laplace(problem), progress=progress, with_se=with_se)
+        return fit_saem(problem, laplace_objective(problem), progress=progress,
+                        with_se=with_se)  # fmt: skip
     if name != "optimize":
         raise NotImplementedError(f"method {name} is not available yet.")
     from .optimize import fit_optimize

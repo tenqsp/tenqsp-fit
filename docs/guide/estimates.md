@@ -292,7 +292,11 @@ print(fit.group_effects())               # one row per group: its score and its 
 
 `laplace` integrates each outermost group (a study, with its sites and units) at once; its
 cost grows with the units in a study, and with the cube of the groups' effects in one study.
-`nuts` samples the groups' effects with the units'. `saem` does not fit group levels yet.
+`nuts` samples the groups' effects with the units'. `saem` samples them too, each group's
+accepted on its units' data, and learns the typical value from the outermost groups (its
+latent values are centred, with a parameter expansion of the M step: see
+[SAEM](../methods/saem.md)); its −2LL and standard errors come from importance draws per
+outermost group.
 The doctor warns about a level with fewer than five groups: the data then say little about
 its spread, and a prior or a fixed value is better than an estimate on its own.
 `result.individual()` and the tables give each unit's groups and their scores
