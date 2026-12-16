@@ -100,6 +100,25 @@ def dose_rows(df: pd.DataFrame) -> np.ndarray:
     return np.zeros(len(df), bool)
 
 
+def record_rows(df: pd.DataFrame, columns=()) -> np.ndarray:
+    """A unit's records: measurements and doses. Besides the observation records (EVID 0, or
+    a DV value), a row with a value in a measured column other than DV (named by an
+    ``observe`` line: a wide table, or ``CONC`` in place of DV) that gives no dose and is not
+    marked EVID other than 0 or MDV 1."""
+    rows = observation_rows(df) | dose_rows(df)
+    dose = dose_rows(df)
+    for c in dict.fromkeys(columns):
+        if c == "DV" or c not in df.columns:
+            continue
+        r = df[c].notna().to_numpy() & ~dose
+        if "EVID" in df.columns:
+            r &= (df["EVID"] == 0).to_numpy()
+        elif "MDV" in df.columns:
+            r &= (df["MDV"].fillna(0) != 1).to_numpy()
+        rows |= r
+    return rows
+
+
 # ----------------------------------------------------------------------------- conditions
 _CMP = {
     ast.Eq: np.equal,

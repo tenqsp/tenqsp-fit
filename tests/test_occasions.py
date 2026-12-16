@@ -117,6 +117,18 @@ def test_each_unit_reads_its_occasions():
     assert units[2].occasions == (1,) and units[2].starts == ()
 
 
+def test_occasions_read_from_a_column_other_than_dv():
+    """No EVID, DV or AMT column: the occasions are read from the rows of the observed
+    column, as from DV."""
+    obs = _data().query("EVID == 0")[["ID", "TIME", "DV", "OCC"]].reset_index(drop=True)
+    text = FIT.replace("doses into depot\n", "")
+    dv = _problem(text, obs).units()
+    conc = _problem(text.replace("= DV", "= CONC"), obs.rename(columns={"DV": "CONC"})).units()
+    assert [u.occasions for u in conc] == [u.occasions for u in dv]
+    assert [u.starts for u in conc] == [u.starts for u in dv]
+    assert conc[0].occasions == (1, 2)
+
+
 # ----------------------------------------------------------------------------- the runs
 def test_the_value_switches_at_the_occasion_and_the_state_carries_over():
     """Unit 1 with chosen scores: its predictions equal a solve by hand, segment by segment,

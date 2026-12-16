@@ -21,7 +21,6 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from . import data as D
 from .units import plain_id, rows_text
 
 EXPERIMENT = "experiment"
@@ -66,10 +65,11 @@ def _keys(df, columns: list[str], j: int) -> pd.Series:
     return v
 
 
-def problems(df, unit: str | None, columns: list[str], add, origin) -> None:
+def problems(df, unit: str | None, columns: list[str], add, origin, records) -> None:
     """The group columns: a value on every record of a unit, one per unit, and each group
-    within one group of the level above."""
-    used = D.observation_rows(df) | D.dose_rows(df)
+    within one group of the level above. ``records``: the rows that are records of a unit
+    (``data.record_rows`` with the problem's measured columns)."""
+    used = records
     for c in columns:
         missing = np.flatnonzero(df[c].isna().to_numpy() & used)
         if len(missing):
@@ -105,10 +105,10 @@ def problems(df, unit: str | None, columns: list[str], add, origin) -> None:
             return
 
 
-def membership(df, unit: str, unit_ids, columns: list[str], levels) -> Groups:
-    """The groups of the units ``unit_ids`` (in that order) from the data table."""
-    used = D.observation_rows(df) | D.dose_rows(df)
-    sub = df[used]
+def membership(df, unit: str, unit_ids, columns: list[str], levels, records) -> Groups:
+    """The groups of the units ``unit_ids`` (in that order) from the data table's
+    ``records``."""
+    sub = df[records]
     ids = sub[unit].map(plain_id)
     key_of = {}
     for j in range(len(columns)):
@@ -119,7 +119,12 @@ def membership(df, unit: str, unit_ids, columns: list[str], levels) -> Groups:
     for j in range(len(columns)):
         seen: dict[str, int] = {}
         for i, uid in enumerate(unit_ids):
-            k = key_of[j][uid]
+            k = key_of[j].get(uid)
+            if k is None:
+                raise ValueError(
+                    f"group: unit {uid} has no record giving its "
+                    f"{columns[j]}; give every record of a unit its group."
+                )
             index[i, j] = seen.setdefault(k, len(seen))
         lab = [k.split("/", 1)[1] if j > 0 and columns[0] == "EXPERIMENT" else k for k in seen]
         labels.append(lab)
