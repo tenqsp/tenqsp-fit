@@ -17,6 +17,17 @@ versioning; `0.x` releases may change the API.
   link, residual patterns are checked by experiment, `predict(experiment=)` predicts for a
   unit of one experiment, the passport lists each experiment's data, and `held out
   experiment` holds out whole experiments when nothing in them is their own.
+- **Named predictions.** A `predict` line names one number from the model's curves:
+  `predict cmax = max(conc) from 0 to 24 with dose 4` (`p.predict(...)`, or
+  `tf.summary(...)` with any regimen). The functions are `min`, `max`, `tmin`, `tmax`, `auc`,
+  `mean`, `at(X, t)`, `time_below` and `time_above`, combined with arithmetic.
+  - `result.predict(summaries=True)` gives each with its interval (posterior or approximate),
+    its interval from the priors, and how much the data narrowed it (the contraction).
+  - After `optimize` and `laplace`, `bounds="profile"` gives confidence bounds along the
+    profiles instead: bounds, not quantiles.
+  - `tf.prior_predictive(problem, summaries=True)` gives them from the priors before
+    fitting.
+  - The passport lists them.
 - **The numerical rank check.** `tf.identifiability(problem)`, before fitting, asks whether
   any data of the problem's design, however dense and exact, could tell the quantities apart.
   At 5 points drawn from the priors, it splits the sensitivities of the typical unit's curves

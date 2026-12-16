@@ -410,6 +410,7 @@ class Problem:
         self._likelihoods: list[_Likelihood] = []
         self._censors: list[_Censor] = []
         self._priors: list[_Prior] = []
+        self._summaries: list = []  # predict lines (``tenqsp_fit.summaries.Summary``)
         self._method: _Method | None = None
         self._options: dict = {}
         self._options_origin: str | None = None
@@ -1123,6 +1124,22 @@ class Problem:
                 f"{U.rows_text(wrong)}.",
             )
 
+    def predict(self, name: str, expression: str, *, times=None, dose=None) -> None:
+        """A named prediction (the ``predict`` line): ``p.predict("nadir", "min(ANC)",
+        times=(0, 672))``, the typical unit's lowest ANC between 0 and 672 under the
+        model's own doses (``tenqsp_fit.summaries``). ``times``: the window (None: from 0 to
+        the data's last measurement); ``dose``: one dose at time 0 into the compartment of
+        the ``doses`` line (needed when the doses come from the data). After a fit,
+        ``result.predict(summaries=True)``."""
+        from .summaries import summary
+
+        s = summary(name, expression, times=times, dose=dose,
+                    experiment=getattr(self, "_exp", None))  # fmt: skip
+        owner = getattr(self, "_parent", self)
+        if any(t.name == s.name for t in owner._summaries):
+            raise ValueError(f"predict {s.name} is given twice.")
+        owner._summaries.append(s)
+
     def prior(self, name: str, dist: Distribution) -> None:
         """A prior on an estimated quantity: ``p.prior("ke", tf.lognormal(median=0.08,
         sdlog=0.5))``; quantities of a distribution are named ``ka.median``, ``ka.sdlog``.
@@ -1643,6 +1660,13 @@ class Problem:
             if len(out) == before:  # the rows are readable: build the units
                 self._build(add)
 
+        # named predictions read observables
+        known = list(self._m.observables)
+        for s in self._summaries:
+            for o in s.outputs:
+                if o not in known:
+                    add(s, f"predict {s.name}: '{o}' is not an observable of the model."
+                        f"{nearest(o, known)} Observables: {', '.join(known)}.")  # fmt: skip
         # priors name estimated quantities
         est = set(self.estimated())
         for p in self._priors:
@@ -2508,6 +2532,11 @@ class Problem:
             lines.append(f"censor {c.lhs}{w} below {_arg(c.below)}{a}")
         for p in self._priors:
             lines.append(f"prior {p.name} ~ {p.dist}")
+        mine = getattr(self, "_exp", None)
+        owner = getattr(self, "_parent", self)
+        for s in owner._summaries:
+            if s.experiment == mine:
+                lines.append(s.text())
         return lines
 
     def to_text(self, *, model: bool = False) -> str:
@@ -2564,6 +2593,7 @@ class Problem:
             self._likelihoods,
             self._censors,
             self._priors,
+            [t.text() for t in self._summaries],
             self._method,
             self._options,
             tuple((n, e._state()) for n, e in self._experiments.items()),

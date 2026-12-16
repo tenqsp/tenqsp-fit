@@ -849,7 +849,8 @@ def prior_predictive(problem, *, n: int = 200, seed: int = 0, bins=None,
                      by=None, groups: int | None = None, blq: bool | None = None,
                      regimen=None, times=None, outputs=None, covariates=None,
                      between_units: bool = False,
-                     name: str | None = None, experiment: str | None = None):  # fmt: skip
+                     name: str | None = None, experiment: str | None = None,
+                     summaries=None):  # fmt: skip
     """What the priors expect, before fitting. Each of ``n`` sets of quantities is drawn from
     the priors (written, or by default as under ``method nuts``).
 
@@ -866,9 +867,25 @@ def prior_predictive(problem, *, n: int = 200, seed: int = 0, bins=None,
     ``outputs``, ``covariates`` and ``between_units`` as for ``result.predict``; ``name`` keeps
     the prediction in ``problem.prior_predictions``, and a fit of the problem lists it in its
     passport. Returns a ``Prediction`` (``.table``, ``.plot()``, ``.draws``). ``experiment``:
-    with several experiments, the one whose own values the prediction's unit takes."""
+    with several experiments, the one whose own values the prediction's unit takes.
+
+    With ``summaries`` (True: the problem's ``predict`` lines; or a list of their names and
+    ``tf.summary(...)``), the named predictions from the priors instead
+    (``tenqsp_fit.summaries``); returns ``Summaries``."""
     from .predict import PRIOR, _arguments, _run
 
+    if summaries is not None:
+        for key, value in (("times", times), ("regimen", regimen), ("outputs", outputs),
+                           ("name", name), ("experiment", experiment), ("bins", bins),
+                           ("by", by), ("groups", groups), ("blq", blq)):  # fmt: skip
+            if value is not None:
+                raise ValueError(
+                    f"prior_predictive: {key}= is not for named predictions "
+                    "(a named prediction carries its own window and regimen)."
+                )
+        from .summaries import from_priors
+
+        return from_priors(problem, summaries, n=n, seed=seed, covariates=covariates)
     keep = problem
     problem = problem._lowered()  # several experiments: as one problem
     if times is None:

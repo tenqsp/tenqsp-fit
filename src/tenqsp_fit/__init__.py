@@ -37,6 +37,7 @@ from .likelihood import Objective, objective
 from .optimize import Result
 from .problem import Problem
 from .results import prior_predictive
+from .summaries import summary
 from .text import load
 from .units import Observations, Unit
 
@@ -74,6 +75,7 @@ __all__ = [
     "prior_predictive",
     "proportional",
     "student",
+    "summary",
     "uniform",
     "weibull",
 ]

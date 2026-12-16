@@ -207,10 +207,25 @@ def passport(result) -> Passport:
 
     # 6. named predictions
     preds = getattr(result, "_predictions", {}) or {}
-    lines = [f"{name}: {pr.summary()}" for name, pr in preds.items()] or [
-        "none (result.predict(..., name=) adds one)"]  # fmt: skip
-    sections.append(("Named predictions", lines))
+    lines = [f"{name}: {pr.summary()}" for name, pr in preds.items()]
     data["predictions"] = {name: pr.summary() for name, pr in preds.items()}
+    done = getattr(result, "_summaries", {}) or {}
+    shown = []
+    for name, out in done.items():  # each computed named prediction, the last computed
+        rows = out.table[out.table["name"] == name]
+        part = _summary_lines(out, rows)
+        lines += part
+        shown.append(name)
+    data["named predictions"] = {
+        name: {**out.table[out.table["name"] == name].iloc[0].to_dict(), "kind": out.kind}
+        for name, out in done.items()
+    }
+    for s in getattr(result.problem, "_summaries", []):
+        if s.name not in shown:
+            lines.append(f"{s.text()}: not computed (result.predict(summaries=True))")
+    if not lines:
+        lines = ["none (a predict line, or result.predict(..., name=), adds one)"]
+    sections.append(("Named predictions", lines))
     prior = getattr(result.problem, "prior_predictions", {}) or {}
     if prior:
         sections.append(("Prior predictions",
@@ -267,6 +282,15 @@ def _quantities(result, doctor) -> pd.DataFrame:
             row["posterior SD / prior SD"] = float(c) if c is not None else float("nan")
         rows.append(row)
     return pd.DataFrame(rows)
+
+
+def _summary_lines(out, rows) -> list[str]:
+    """One named prediction's lines from a ``Summaries`` (its row in ``rows``)."""
+    from .summaries import Summaries
+
+    one = Summaries(rows, out.kind, None, out.n, "")
+    head, *body = one.lines()
+    return [line.strip() + f" ({out.kind})" for line in body]
 
 
 def _ident(result):
