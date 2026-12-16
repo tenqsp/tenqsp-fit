@@ -896,6 +896,18 @@ class Result:
 
         return passport(self)
 
+    def identifiability(self, *, points: int = 5, seed: int = 0, times: int = 200):
+        """The numerical rank check (``tf.identifiability``) at the estimates and at
+        ``points`` sets of values drawn from the priors: could any data of this design,
+        however dense and exact, tell the quantities apart? The passport shows it."""
+        from .identifiability import identifiability
+
+        x = self.x if self.method != "nuts" else self.draws[list(self.names)].median()
+        out = identifiability(self.problem, points=points, seed=seed, times=times,
+                              at=np.asarray(x, float), _result=self)  # fmt: skip
+        self._identifiability = out
+        return out
+
     def predict(self, *, regimen=None, times, outputs=None, covariates=None,
                 name: str | None = None, n: int = 200, between_units: bool = False,
                 seed: int = 0, experiment: str | None = None):  # fmt: skip

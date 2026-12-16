@@ -17,6 +17,14 @@ versioning; `0.x` releases may change the API.
   link, residual patterns are checked by experiment, `predict(experiment=)` predicts for a
   unit of one experiment, the passport lists each experiment's data, and `held out
   experiment` holds out whole experiments when nothing in them is their own.
+- **The numerical rank check.** `tf.identifiability(problem)`, before fitting, asks whether
+  any data of the problem's design, however dense and exact, could tell the quantities apart.
+  At 5 points drawn from the priors, it splits the sensitivities of the typical unit's curves
+  into singular values. A direction is reported as not determined only when it is weak at
+  every point, stays weak on a finer grid, shrinks at tighter tolerances, and a step along it
+  leaves the outputs unchanged. Directions that are only sloppy are listed apart.
+  `result.identifiability()` checks the estimates as well. The passport gives each quantity's
+  verdict and the check's report.
 - **Variability between studies and sites.** A `group STUDY, SITE` line (`p.group("STUDY",
   "SITE")`) names levels above the unit, outer to inner, any number of them, and a
   distribution takes a spread at each (`lognormal(median=1, sdlog=0.2, sdlog_study=0.2,

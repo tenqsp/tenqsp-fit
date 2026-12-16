@@ -31,6 +31,7 @@ from .distributions import (
 )
 from .errors import FitTextError, ProblemError
 from .fit import fit
+from .identifiability import identifiability
 from .laplace import Laplace
 from .likelihood import Objective, objective
 from .optimize import Result
@@ -62,6 +63,7 @@ __all__ = [
     "fit",
     "fix",
     "gamma",
+    "identifiability",
     "load",
     "logitnormal",
     "lognormal",

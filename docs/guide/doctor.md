@@ -67,6 +67,64 @@ When the curvature is not positive in any direction, the fit did not reach a min
 (**problem**, "not at a minimum"). When the standard errors could not be computed at all, the
 doctor says why (**problem**, "standard errors").
 
+### Before fitting: the rank check
+
+A ridge says that *these* data do not tell quantities apart. Whether *any* data of the same
+kind could is a different question, and it can be asked before fitting, from the problem
+alone:
+
+```python
+ident = tf.identifiability(problem)
+print(ident)
+```
+
+```text
+numerical rank check: 5 points drawn from the priors; Cp at 200 times from 0 to 24, 1 unit of the data (1 regimen)
+  rank 3 of 4 (ka, CL, V, F); a direction counts below 1e-05 of the strongest
+  not determined by any data of this design: F, V and CL are not determined apart: the curves do not change when log F, log V, log CL move together as +1.00 : +1.00 : +1.00
+    ratio 1.4e-16 to 4.1e-16; at tolerances / 10 8.8e-17 to 1.2e-14; on a grid twice as fine 1.7e-16 to 6.4e-16; a step of 0.1 along it changes the outputs by at most 6.3e-08
+  This is numerical evidence of structural non-identifiability, not a proof.
+```
+
+Here an oral model estimates F, V and CL from concentrations alone: doubling all three gives
+the same curve. Intravenous data, or F fixed, would remove the direction.
+
+How it works:
+
+- **The design.** The check imagines dense, exact data: the typical unit's curves of every
+  observed output, at 200 times from 0 to the last measurement. It takes units of the data,
+  one for each regimen and set of outputs measured, and enough to cover the covariates, since a
+  covariate's coefficient does nothing at its reference value.
+- **The quantities checked** are those that set the typical unit's curves: every estimated
+  quantity except the error models', the correlations, and a varying quantity's spreads and
+  shape. Of a varying quantity, its median or mean is checked.
+- **The points.** It checks 5 sets of values drawn from the priors (written, or the defaults of
+  [`method nuts`](../methods/nuts.md)), each value within its prior's central 95 %. With the
+  same `seed` it draws the same points.
+- **The test.** At each point, the curves' sensitivities to the quantities (on their
+  estimation scale, each output divided by its size) are split into singular values. A
+  direction whose value is below 1e-8 of the largest, or 10 times the solver's `rtol` when that
+  is larger, is weak.
+- **The confirmation.** A weak direction is reported as **not determined by any data of this
+  design** only if all of these hold:
+    - it is weak at every point;
+    - it stays weak on a grid twice as fine;
+    - it shrinks when the tolerances are divided by 10, since a true zero is solver error,
+      while a merely sloppy direction does not shrink;
+    - a step of 0.1 along it changes no output by more than the threshold.
+
+    Other weak directions are listed as **weak, but not confirmed as structural (sloppy)**. A
+    Michaelis–Menten model far below Km is one: only Vmax/Km is well determined, but not
+    exactly.
+
+It is numerical evidence, not a proof: other doses or outputs may determine a direction this
+design leaves free, and a discrete symmetry (ka and ke swapping in an oral model) is not a
+direction at all. It solves the model about 15 times with sensitivities, so it is not run with
+every fit. `tf.identifiability(problem, points=5, seed=0, times=200)`; after a fit,
+`result.identifiability()` checks the estimates as well. The result has `rank`, `q`, `names`,
+`directions` and `weak` (each with its quantities and loadings), `ratios`, `points`,
+`status(name)` and `to_dict()`, and the passport shows it.
+
 ### Weakly determined quantities
 
 A **warning** for each quantity, outside a ridge, whose 95 % interval
@@ -339,8 +397,8 @@ it as `passport.md` and `passport.json`. Its sections:
 |---|---|
 | The run | method, optimizer, status, −2LL, options, the SHA-256 of the problem text, the data file with its SHA-256, column map and rows (measured, linked, doses, left out by `ignore`), the SHA-256 of the data as read, versions, platform, time, what the smooth floor keeps above 0 |
 | Likelihood contract | for each observed output: its sampling unit, the dependence it assumes, its likelihood (error model, scale, censoring, smooth floor; exact or not) and its effective sample size; and how the method computes the whole likelihood (see below) |
-| Each quantity | estimate, SE, 95 % interval, whether it is determined (`yes`, `weakly`, `not (ridge)`), its profile's shape when one was computed, its prior |
-| Ridges and determined combinations | the ridges, the condition number, and the eigenvalues of the correlation matrix of the estimates |
+| Each quantity | estimate, SE, 95 % interval, whether it is determined (`yes`, `weakly`, `not (ridge)`), its profile's shape when one was computed, the [rank check](#before-fitting-the-rank-check)'s verdict (`determined`, `not determined (rank check)`, `sloppy (rank check)`, `-` for a quantity it does not check, or `not checked`), its prior |
+| Ridges and determined combinations | the ridges, the condition number, the eigenvalues of the correlation matrix of the estimates, and the rank check (run after the fit, or on the problem before it) |
 | The doctor's findings | the findings above, other than the numerical ones |
 | Numerical checks | the tolerance and gradient checks, failed runs with their causes, starts redrawn |
 | Named predictions | each `result.predict(..., name=...)` |

@@ -177,6 +177,13 @@ def passport(result) -> Passport:
     if result.method == "nuts":
         lines = ["for NUTS, ridges show as quantities the data say little about (below and "
                  "in the findings); the priors bound them."]  # fmt: skip
+    ident = _ident(result)
+    if ident is not None:
+        lines += ident.lines()
+        data["rank check"] = ident.to_dict()
+    else:
+        lines.append("numerical rank check: not run (tf.identifiability(problem) before the "
+                     "fit, or result.identifiability() after it)")  # fmt: skip
     sections.append(("Ridges and determined combinations", lines))
     data["ridges"] = [f.evidence for f in ridge]
 
@@ -240,6 +247,7 @@ def _quantities(result, doctor) -> pd.DataFrame:
         if f.check == "prior and data":
             contraction = f.evidence
     profiles = getattr(result, "_profiles", {}) or {}
+    ident = _ident(result)
     rows = []
     for i, n in enumerate(names):
         r = t.iloc[i]
@@ -251,6 +259,7 @@ def _quantities(result, doctor) -> pd.DataFrame:
             "CI 97.5 %": float(r["CI 97.5 %"]),
             "determined": "not (ridge)" if n in ridge else "weakly" if n in weak else "yes",
             "profile": _shape(profiles[n]) if n in profiles else "",
+            "structural": _structural(ident, n),
             "prior": _prior(result, n),
         }
         if nuts:
@@ -258,6 +267,25 @@ def _quantities(result, doctor) -> pd.DataFrame:
             row["posterior SD / prior SD"] = float(c) if c is not None else float("nan")
         rows.append(row)
     return pd.DataFrame(rows)
+
+
+def _ident(result):
+    """The rank check run after the fit (``result.identifiability()``), else the one run on
+    its problem before (``tf.identifiability(problem)``), else None."""
+    return (getattr(result, "_identifiability", None)
+            or getattr(result.problem, "_identifiability", None))  # fmt: skip
+
+
+def _structural(ident, name: str) -> str:
+    """One quantity's numerical structural evidence, short."""
+    if ident is None:
+        return "not checked"
+    s = ident.status(name)
+    if s.startswith("not determined"):
+        return "not determined (rank check)"
+    if s.startswith("weak"):
+        return "sloppy (rank check)"
+    return "determined" if s == "determined" else "-"
 
 
 FLAT = 1.0  # a profile side that rose by less than this (-2LL) is flat
