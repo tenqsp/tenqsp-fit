@@ -81,6 +81,8 @@ nav:
       - 6 A drug and its metabolite: tutorials/06_parent_metabolite.ipynb
       - 7 Is the model right?: tutorials/07_model_checking.ipynb
       - 8 Two experiments, one model: tutorials/08_several_experiments.ipynb
+      - 9 What the data determine: tutorials/09_what_the_data_determine.ipynb
+      - 10 How much do the priors decide?: tutorials/10_how_much_do_priors_decide.ipynb
   - Methods:
       - optimize: methods/optimize.md
       - laplace: methods/laplace.md
