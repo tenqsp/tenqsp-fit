@@ -5,6 +5,51 @@ versioning; `0.x` releases may change the API.
 
 ## [Unreleased]
 
+### Added
+- **Prior sensitivity after `nuts`.** `result.prior_sensitivity()` reports how far each
+  quantity's posterior would move if the priors, or the likelihood, were a little stronger or
+  weaker. It reweights the existing draws by power scaling, as the R package priorsense does,
+  with Pareto k for each reweighting; there is no refit.
+  - Each quantity is diagnosed as decided by the data, decided by the prior (weak
+    likelihood), or a possible prior-data conflict.
+  - Also flagged: a quantity whose posterior simply follows its prior, and one held at the
+    edge of its prior.
+  - `summaries=True` checks the named predictions too.
+  - The passport shows the check.
+- **Candidate designs.** `result.compare_designs({...})`, or `tf.compare_designs(problem,
+  {...})` before a fit, compares the expected RSE of every quantity under candidate designs.
+  - A design is built with `tf.design(times=, units=, regimen=, covariates=)`.
+  - The RSEs come from the Fisher information: for parameters that vary between units, by the
+    FO approximation, as PopED and PFIM do.
+  - Two summary rows: the smallest eigenvalue ratio and the D-efficiency.
+- **Remedies with their consequences.** A ridge finding now gives the expected RSEs after
+  fixing each quantity in it, or after a prior on it. `result.remedies()` adds the one more
+  sampling time that helps most, or says the ridge is structural for the design.
+- **The grid audit for PDE models.** `result.grid_audit()` solves the model again on a grid
+  twice as fine, at the estimates and at 20 draws. It reports:
+  - the largest change in the predictions, in residual SDs (0.2 or more: too coarse);
+  - the changes in the named predictions and in −2LL;
+  - the move of the estimates that the gradient's change implies, as one Newton step in
+    standard errors;
+  - with `refit=True`, how far each refitted estimate moves.
+
+  A model read from text is rebuilt with more cells; one built in Python can supply a
+  builder with `problem.refine(...)`.
+- **The full passport.** New sections:
+  - *Remedies and their consequences:* for each ridge, the expected RSEs after fixing a
+    quantity or a prior on it, and after one more sampling time once `result.remedies()` has
+    run;
+  - *Model checking:* one line for each check computed (VPC, NPDE, residual patterns, LOO,
+    PPC), and how to compute the others;
+  - *Grid audit:* for PDE models.
+
+  After `nuts`, each quantity's row adds its prior sensitivity.
+- **Identifiability panels.** `result.plot_diagnostics(panels="identifiability")` draws:
+  - the profiles computed;
+  - the doctor's eigenvalue spectrum;
+  - the rank check's directions;
+  - the prior-to-posterior contraction of the quantities and named predictions.
+
 ## [0.8.0] — 2026-12-17
 Several experiments in one fit, variability between studies and sites (any depth, with
 `laplace`, `nuts` and `saem`), the numerical rank check before fitting, named predictions

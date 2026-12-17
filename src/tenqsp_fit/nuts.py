@@ -812,6 +812,18 @@ class PosteriorResult(Result):
                           xlabel="draw (warmup, then draws)", warmup=self.warmup, fig=fig,
                           title=f"{self.problem.name}: nuts, {self.status}")  # fmt: skip
 
+    def prior_sensitivity(self, *, summaries=None, draws: int = 1000, seed: int = 0,
+                          covariates=None):  # fmt: skip
+        """How much each quantity (and, with ``summaries``, each named prediction) depends on
+        the priors and on the likelihood, by power scaling of the posterior draws (no refit):
+        see ``tenqsp_fit.sensitivity``. Kept for the passport."""
+        from .sensitivity import prior_sensitivity
+
+        out = prior_sensitivity(self, summaries=summaries, draws=draws, seed=seed,
+                                covariates=covariates)  # fmt: skip
+        self._sensitivity = out
+        return out
+
     def profile(self, name, **kw):
         raise ValueError("profile is for likelihood fits (optimize, laplace); NUTS gives each "
                          "quantity's posterior: result.table() has its 95 % interval, "

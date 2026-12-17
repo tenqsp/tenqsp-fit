@@ -61,7 +61,9 @@ with more starts.
 
 What to do: measure what tells the quantities apart (another output, another design), write a
 prior on one of them from other knowledge (see [estimates and distributions](estimates.md)), or
-fix one and say so.
+fix one and say so. The finding gives the expected RSEs after each of these, from the fit's
+own curvature, and `result.remedies()` adds the one more sampling time that would help most
+([below](#remedies-and-their-consequences)).
 
 When the curvature is not positive in any direction, the fit did not reach a minimum
 (**problem**, "not at a minimum"). When the standard errors could not be computed at all, the
@@ -124,6 +126,183 @@ every fit. `tf.identifiability(problem, points=5, seed=0, times=200)`; after a f
 `result.identifiability()` checks the estimates as well. The result has `rank`, `q`, `names`,
 `directions` and `weak` (each with its quantities and loadings), `ratios`, `points`,
 `status(name)` and `to_dict()`, and the passport shows it.
+
+### Remedies and their consequences
+
+`result.remedies()` takes each ridge the doctor found and works out what each remedy would
+give, as expected RSEs from the Fisher information at the estimates:
+
+- **Fix a quantity.** The others' RSEs once it is fixed. They do not include the error of the
+  value fixed, which is carried into them.
+- **A prior on a quantity**, with SD 0.5 on its estimation scale (`prior_sd=`): the RSEs of
+  the ridge's quantities. For a log-scale quantity, that is sdlog 0.5.
+- **One more sampling time** for every unit and output: the one, of 50 up to the last
+  measurement (`grid=`), that most lowers the largest RSE in the ridge. If no single added time
+  determines them, the ridge is structural for this design: more samples of the same output
+  will not help, and the design must change what it measures or how it doses.
+
+The RSEs shown are those of the ridge's quantities. For a ridge of one quantity, they are
+every quantity's, because fixing it or giving it a prior changes what the data say about the
+others.
+
+For the model y = a·b²·e^(−kt), where only a·b² is determined:
+
+```text
+remedies for the ridges, with their expected consequences (Fisher information at the estimates):
+  a, b:
+    fix a: b 0.695 % (the value fixed carries its own error into them)
+    a prior on a (sdlog 0.5): a 50 %, b 25 %
+    fix b: a 1.39 % (the value fixed carries its own error into them)
+    a prior on b (sdlog 0.5): a 100 %, b 50 %
+    one more sampling time (every unit) does not determine them: the ridge is structural for this design; change what is measured or dosed.
+```
+
+A prior on a with sdlog 0.5 leaves b at 25 %, because log b = (log a·b² − log a)/2.
+
+### Comparing designs
+
+`result.compare_designs({...})` (or `tf.compare_designs(problem, {...})` before a fit, at the
+starting values) gives the expected RSE of every quantity under each candidate design. A
+design is built with `tf.design(...)`:
+
+- `times`: the sampling times, for every output, or a dict by output;
+- `units`: how many units;
+- `regimen`: a TenQSP regimen for every unit;
+- `covariates`: one value per covariate for every unit.
+
+What a design does not give is the data's. `None` stands for the data's own design.
+
+```python
+rich = [0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 24]
+print(result.compare_designs({
+    "current": None,
+    "sparse": tf.design(times=[0.5, 2, 8, 24]),
+    "rich": tf.design(times=rich),
+    "rich, 24 units": tf.design(times=rich, units=24),
+}))
+```
+
+```text
+expected standard errors by design (Fisher information at the estimates; FO approximation of the population likelihood)
+  current: the data's design
+  sparse: measured at 0.5, 2, 8, 24
+  rich: measured at 0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 24
+  rich, 24 units: measured at 0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 24; 24 units
+RSE % (a correlation: its SE); inf: not determined
+                             current  sparse  rich  rich, 24 units
+  ka.median                     8.35    12.5  8.31            5.88
+  ka.sdlog                      22.2    24.2  22.2            15.7
+  CL.median                     5.87    6.91  5.99            4.24
+  CL.sdlog                      22.4    25.5  22.3            15.8
+  ke                            4.89    6.77  4.96            3.51
+  conc.additive                  6.8    14.4  7.22             5.1
+  smallest eigenvalue ratio    0.247   0.172 0.229           0.229
+  D-efficiency                     1   0.562  0.98            1.96
+```
+
+How to read it:
+
+- **The two extra rows.** The *smallest eigenvalue ratio* is that of the information in
+  correlation form; near 0 means a ridge. The *D-efficiency* is the information's
+  determinant against the first design's, per quantity: 2 means as good as twice the units.
+- **How the information is computed:**
+    - *One set of parameters:* the measurements are normal around the predictions, with the
+      error model's SD.
+    - *Parameters that vary between units:* each unit's measurements are taken as normal
+      around the typical unit's curve, with the variability between units added through the
+      curve's derivatives. This is the first-order (FO) approximation PopED and PFIM use.
+- **With `units=`**, the data's units are taken as a sample of the population, and their
+  information is scaled to that many units.
+- **Not covered:**
+    - Censoring: every measurement counts as observed.
+    - Problems with occasions, experiments or groups.
+- **FO can be too optimistic** for a quantity that varies a lot between units and enters the
+  model nonlinearly. In this example, refitting 100 studies simulated from the fit gave an RSE
+  of 22 % for `ka.median` (the fit's own SE gives 20 %), against FO's 8 %. The other quantities
+  agreed within a few points.
+
+  Use the comparison to rank designs. Before trusting one number, check it by simulation, or
+  against the fit's own SEs for the data's design.
+
+### The grid audit (PDE models)
+
+A field on an axis is solved on cells. A grid that is too coarse gives slightly wrong
+predictions, and the fit absorbs the error into the estimates, as it would a wrong model. Their
+intervals do not show it. `result.grid_audit()` checks the grid: it solves the model again on a
+grid twice as fine in every continuous axis (`factor=`), at the estimates and at 20 draws from
+what the fit knows (`draws=`). It reports:
+
+- **The predictions:** per output, the largest change at a measurement, in residual SDs,
+  over the estimates and the draws, and at the estimates alone. Over 0.2 means the grid is too
+  coarse for these data.
+- **Named predictions** (`predict` lines): the largest relative change, over `tolerance=`
+  (1 %).
+- **−2LL** at the estimates on both grids: a change over 0.2 is flagged.
+- **The gradient** (one set of parameters): its change at the estimates, as the move of the
+  estimates it implies (one Newton step with the fit's curvature), in standard errors. 0.2
+  or more is flagged.
+- With `refit=True`: the estimates refitted on the finer grid, and how far each moved in
+  standard errors. One or more is flagged. When the grid is flagged on the other counts but no
+  estimate moves by one SE, the report adds that the estimates stand.
+- TenQSP's accuracy notes for the grid (`m.diagnostics()`).
+
+The audit runs only when asked: a finer grid can cost minutes per solve.
+
+The finer model is the model written out and read again with more cells. A model built in
+Python that cannot be written out needs a builder, `problem.refine(lambda cells: build(cells))`,
+taking a dict of cell counts by axis.
+
+A drug diffusing into a 200 µm slab and broken down there, its mean concentration measured six
+times (SD 0.01), fitted on 4 cells and on 40:
+
+```text
+grid audit: z 4 -> 8 cells; at the estimates and 4 draws
+Cm: largest change 4.7 residual SD (draw 4, measurement 1); at the estimates 3.3  <- too coarse
+-2LL at the estimates: -49.9121 (working), 2.32838 (refined), change +52.2  <- over 0.2
+gradient at the estimates: its change would move an estimate by up to 15 SE (one Newton step)  <- 0.2 or more
+refitted De: 6593.8 -> 6168.8 (-2.5 SE)
+refitted kr: 0.61245 -> 0.60275 (-0.52 SE)
+refitted Cm.additive: 0.0037791 -> 0.0036976 (-0.075 SE)
+the working grid is too coarse: Cm: predictions move by up to 4.7 residual SD (draw 4, measurement 1); -2LL changes by +52.2; the gradient's change would move an estimate by 15 SE; De moves by -2.5 SE when refitted
+
+grid audit: z 40 -> 80 cells; at the estimates and 4 draws
+Cm: largest change 0.052 residual SD (draw 4, measurement 1); at the estimates 0.036
+-2LL at the estimates: -50.1909 (working), -50.1844 (refined), change +0.00655
+gradient at the estimates: its change would move an estimate by up to 0.028 SE (one Newton step)
+refitted De: 6028.4 -> 6024 (-0.028 SE)
+refitted kr: 0.59948 -> 0.59937 (-0.0056 SE)
+refitted Cm.additive: 0.0036923 -> 0.0036923 (+2.2e-06 SE)
+the working grid is fine for these data
+```
+
+On 4 cells the diffusion coefficient is 2.5 SE off, with an interval that does not say so. On
+40 the Newton step predicts the refit's move (0.028 SE) exactly. With an SD of 0.002, the same
+40 cells move the predictions by 0.26 residual SD and are flagged. How fine a grid must be
+depends on how precise the data are.
+
+The infection-age model of the [QSP quickstart](../start/quickstart-qsp.md), 100 cells of age,
+`result.grid_audit(refit=True)` (11 minutes):
+
+```text
+grid audit: a 100 -> 200 cells; at the estimates and 20 draws
+log10(bact): largest change 2 residual SD (draw 7, measurement 10); at the estimates 1.2  <- too coarse
+log10(phage): largest change 0.022 residual SD (draw 14, measurement 1); at the estimates 0.0037
+-2LL at the estimates: -34.5421 (working), -34.8791 (refined), change -0.337  <- over 0.2
+gradient at the estimates: its change would move an estimate by up to 0.052 SE (one Newton step)
+refitted g: 0.98104 -> 0.9811 (+0.0018 SE)
+refitted k: 4.7291e-08 -> 4.817e-08 (+0.058 SE)
+refitted beta: 36.579 -> 36.744 (+0.034 SE)
+refitted tau: 0.41603 -> 0.42196 (+0.086 SE)
+refitted log10(bact).additive: 0.095005 -> 0.093414 (-0.066 SE)
+refitted log10(phage).additive: 0.11567 -> 0.11473 (-0.038 SE)
+the working grid is too coarse: log10(bact): predictions move by up to 2 residual SD (draw 7, measurement 10); -2LL changes by -0.337
+the refitted estimates move by at most 0.086 SE: the estimates stand; predictions away from them, or the -2LL, need the finer grid
+TenQSP: [note] field 'I', axis 'a': fastest transport crosses a cell in 0.02 time units (|v| up to 1, cells 0.02 wide); with sharp the solver follows the front cell by cell, so its steps are at most about this long.
+```
+
+The estimates are as good on 100 cells as on 200. One bacteria count, the tenth, is predicted
+1.2 residual SD apart on the two grids. Predictions of the counts, and a −2LL compared between
+models, want 200 cells.
 
 ### Weakly determined quantities
 
@@ -397,9 +576,13 @@ it as `passport.md` and `passport.json`. Its sections:
 |---|---|
 | The run | method, optimizer, status, −2LL, options, the SHA-256 of the problem text, the data file with its SHA-256, column map and rows (measured, linked, doses, left out by `ignore`), the SHA-256 of the data as read, versions, platform, time, what the smooth floor keeps above 0 |
 | Likelihood contract | for each observed output: its sampling unit, the dependence it assumes, its likelihood (error model, scale, censoring, smooth floor; exact or not) and its effective sample size; and how the method computes the whole likelihood (see below) |
-| Each quantity | estimate, SE, 95 % interval, whether it is determined (`yes`, `weakly`, `not (ridge)`), its profile's shape when one was computed, the [rank check](#before-fitting-the-rank-check)'s verdict (`determined`, `not determined (rank check)`, `sloppy (rank check)`, `-` for a quantity it does not check, or `not checked`), its prior |
+| Each quantity | estimate, SE, 95 % interval, whether it is determined (`yes`, `weakly`, `not (ridge)`), its profile's shape when one was computed, the [rank check](#before-fitting-the-rank-check)'s verdict (`determined`, `not determined (rank check)`, `sloppy (rank check)`, `-` for a quantity it does not check, or `not checked`), its prior; after `nuts`, its posterior SD over its prior's and its prior sensitivity |
 | Ridges and determined combinations | the ridges, the condition number, the eigenvalues of the correlation matrix of the estimates, and the rank check (run after the fit, or on the problem before it) |
+| Prior sensitivity | after `nuts`: how much each quantity depends on the priors and on the data ([power scaling](../methods/nuts.md#how-much-the-answer-depends-on-the-priors)) |
 | The doctor's findings | the findings above, other than the numerical ones |
+| Remedies and their consequences | for each ridge, the expected RSEs after fixing each quantity or a prior on it; with `result.remedies()` run, also after one more sampling time ([remedies](#remedies-and-their-consequences)) |
+| Model checking | a line for each check computed (the VPC: how many data percentiles fall outside the simulated intervals; NPDE: the global test; residual patterns; LOO: what was held out, elpd, high Pareto k; PPC), and how to compute the others |
+| Grid audit | for a model with continuous axes: the [grid audit](#the-grid-audit-pde-models) if run, else the cells and how to run it |
 | Numerical checks | the tolerance and gradient checks, failed runs with their causes, starts redrawn |
 | Named predictions | each `result.predict(..., name=...)` |
 | Prior predictions | each `tf.prior_predictive(problem, times=..., name=...)` made before the fit (only when there are any) |
@@ -408,6 +591,29 @@ it as `passport.md` and `passport.json`. Its sections:
 A profile's shape is `closed` (past the cut-off on both sides), or for a side that is not:
 `flat` (−2LL rose by less than 1) or `not reached` (rising, but the profile stopped short:
 profile further). A set in pieces says how many, and a better fit found is added.
+
+The passport runs nothing expensive: the checks that need simulations or refits (the VPC,
+NPDE, LOO, the grid audit, the sampling-time remedy) appear once they are computed on the
+result.
+
+### The identifiability panels
+
+`result.plot_diagnostics(panels="identifiability")` draws, in one figure, what the data
+determine. The figure uses only what is already computed; a panel without its input says how
+to compute it.
+
+- **The profiles computed** (`result.profile(name)`): −2LL above its minimum against the value
+  held, with the cut-off.
+- **The eigenvalue spectrum** the doctor reads: the curvature of −2LL at the estimates on the
+  estimation scales (after `nuts`, the posterior precision), as the doctor's curvature ratio,
+  with the 10⁻³ line below which it calls a ridge. A direction that is flat to round-off is
+  marked "flat"; one that curves down marks a fit not at a minimum.
+- **The rank check's directions** (`result.identifiability()`): each direction's loadings.
+- **Prior to posterior** (after `nuts`): each quantity's posterior SD over its prior's, and
+  each named prediction's 95 % interval width over its prior's, on a log scale (1: the data
+  add nothing).
+
+`panels="fit"`, the default, is the goodness of fit, the VPC and the path of the fit.
 
 ### The likelihood contract
 

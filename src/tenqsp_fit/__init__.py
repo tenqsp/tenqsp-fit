@@ -8,6 +8,7 @@
 """
 
 from . import _jax_setup  # noqa: F401 - first: XLA's threads, before JAX starts
+from .designs import compare_designs, design
 from .distributions import (
     Distribution,
     ErrorModel,
@@ -64,6 +65,8 @@ __all__ = [
     "fit",
     "fix",
     "gamma",
+    "compare_designs",
+    "design",
     "identifiability",
     "load",
     "logitnormal",

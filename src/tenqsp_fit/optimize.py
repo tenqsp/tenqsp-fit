@@ -749,9 +749,11 @@ class Result:
         ``rtol``/``atol`` say otherwise. Returns a ``VPC`` (``.table``, ``.figure``)."""
         from .results import vpc
 
-        return vpc(self, n=n, seed=seed, bins=bins, percentiles=percentiles,
-                   interval=interval, log=log, rtol=rtol, atol=atol, by=by, groups=groups,
-                   corrected=corrected, blq=blq, conditional=conditional)  # fmt: skip
+        out = vpc(self, n=n, seed=seed, bins=bins, percentiles=percentiles,
+                  interval=interval, log=log, rtol=rtol, atol=atol, by=by, groups=groups,
+                  corrected=corrected, blq=blq, conditional=conditional)  # fmt: skip
+        self._vpc = out  # the passport's model-checking summary
+        return out
 
     def npde(self, *, n: int = 1000, seed: int = 0, blq: str = "cdf",
              rtol: float | None = None, atol: float | None = None):  # fmt: skip
@@ -778,7 +780,9 @@ class Result:
         ``.findings``)."""
         from .patterns import patterns
 
-        return patterns(self, by=by, bins=bins, residual=residual, n=n, seed=seed)
+        out = patterns(self, by=by, bins=bins, residual=residual, n=n, seed=seed)
+        self._patterns = out  # the passport's model-checking summary
+        return out
 
     def loo(self, *, held_out=None, draws: int = 400, refit="auto", k: int = 10,
             samples: int = 100, seed: int = 0):  # fmt: skip
@@ -935,9 +939,54 @@ class Result:
                        seed=seed, experiment=experiment, summaries=summaries,
                        bounds=bounds)  # fmt: skip
 
-    def plot_diagnostics(self):
-        """One figure: goodness of fit, the visual predictive check (200 simulations), and the
-        path of the fit (each start's, or each chain's). Returns the figure."""
+    def compare_designs(self, designs: dict):
+        """Candidate designs compared by the expected Fisher information at the estimates:
+        ``{name: tf.design(...)}`` (None: the data's own); see ``tenqsp_fit.designs``."""
+        from .designs import compare_designs
+
+        return compare_designs(self, designs)
+
+    def grid_audit(self, *, factor: int = 2, draws: int = 20, tolerance: float = 0.01,
+                   refit: bool = False, seed: int = 0):  # fmt: skip
+        """For a model with continuous axes (a PDE): the model solved again on a grid
+        ``factor`` times finer, at the estimates and ``draws`` draws; see
+        ``tenqsp_fit.gridaudit``. Kept for the passport."""
+        from .gridaudit import grid_audit
+
+        out = grid_audit(self, factor=factor, draws=draws, tolerance=tolerance, refit=refit,
+                         seed=seed)  # fmt: skip
+        self._grid_audit = out
+        return out
+
+    def remedies(self, *, prior_sd: float = 0.5, grid: int = 50):
+        """For each ridge the doctor finds: what fixing a quantity, a prior on it, or one more
+        sampling time would do to the expected standard errors (``tenqsp_fit.designs``)."""
+        from .designs import remedies
+
+        out = remedies(self, prior_sd=prior_sd, grid=grid)
+        self._remedies = out  # the passport shows it
+        return out
+
+    def prior_sensitivity(self, **kw):
+        """For ``method nuts``: how much each quantity depends on the priors and on the
+        likelihood (``tenqsp_fit.sensitivity``)."""
+        from .sensitivity import prior_sensitivity
+
+        return prior_sensitivity(self, **kw)
+
+    def plot_diagnostics(self, panels: str = "fit"):
+        """One figure. ``panels="fit"``: goodness of fit, the visual predictive check (200
+        simulations), and the path of the fit (each start's, or each chain's).
+        ``panels="identifiability"``: the profiles computed, the eigenvalue spectrum, the rank
+        check's directions and the prior-to-posterior contraction (no model run; what was not
+        computed says how to compute it). Returns the figure."""
+        if panels == "identifiability":
+            from .identpanels import plot_identifiability
+
+            return plot_identifiability(self)
+        if panels != "fit":
+            raise ValueError(f"plot_diagnostics: panels is 'fit' or 'identifiability', got "
+                             f"{panels!r}.")  # fmt: skip
         from .results import plot_diagnostics
 
         return plot_diagnostics(self)

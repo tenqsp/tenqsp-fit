@@ -104,6 +104,10 @@ RSE and interval columns are empty. A `note:` line under the table reports a sta
 | `result.doctor()` | the doctor's findings (`.table()` as a DataFrame) |
 | `result.patterns()` | residual patterns: where the fit misses the data systematically |
 | `result.loo()` | leave-one-out cross-validation (PSIS-LOO) with LOO-PIT (below) |
+| `result.compare_designs({...})` | expected standard errors under candidate designs (`tf.design(...)`; [comparing designs](doctor.md#comparing-designs)) |
+| `result.grid_audit()` | for a PDE model: the model solved again on a finer grid ([grid audit](doctor.md#the-grid-audit-pde-models)) |
+| `result.remedies()` | for each ridge: what fixing a quantity, a prior on it, or one more sampling time would give ([remedies](doctor.md#remedies-and-their-consequences)) |
+| `result.prior_sensitivity()` | after `nuts`: how much each quantity depends on the priors and on the data ([power scaling](../methods/nuts.md#how-much-the-answer-depends-on-the-priors)) |
 | `result.ppc()` | posterior predictive checks with statistics of your choice (below) |
 | `result.model()` | the TenQSP model with the fitted values in (below) |
 
@@ -221,6 +225,7 @@ matplotlib.
 | `result.plot_trace()` | the path of the fit: −2LL and each quantity against the step, one line per start, the best dark; a quantity whose path spans more than a factor 10 is on a log axis |
 | `result.plot_waterfall()` | each start's final −2LL above the best, sorted: a flat step at the bottom shows how many starts reached the best fit, a staircase shows several optima (an example is in the [QSP quickstart](../start/quickstart-qsp.md)) |
 | `result.plot_diagnostics()` | goodness of fit, the VPC and the path of the fit in one figure |
+| `result.plot_diagnostics(panels="identifiability")` | the profiles, the eigenvalue spectrum, the rank check's directions and the prior-to-posterior contraction ([identifiability panels](doctor.md#the-identifiability-panels)) |
 
 ```python
 result.plot_individual(units=[1, 2, 3, 4])
