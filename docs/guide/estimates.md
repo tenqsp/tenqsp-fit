@@ -15,6 +15,7 @@ its value from the model; the summary lists those under `from model`.
 | `CL = CL_pop*(WT/70)^beta` | a model parameter set by a formula, for this fit (NONMEM's $PK) |
 | `error conc ~ combined(0.5, 0.1)` | the residual error model, its quantities estimated from these starts |
 | `prior ke ~ lognormal(median=0.08, sdlog=0.5)` | a prior on an estimated quantity |
+| `prior t_half = log(2)/ke ~ lognormal(median=6, sdlog=0.3)` | a prior factor on a formula of them ([below](#a-prior-on-a-formula)) |
 
 ## One value, or varying between units
 
@@ -503,3 +504,45 @@ A prior must give density to every value the quantity can take: a lognormal prio
 quantity of any sign is refused, with what to write instead. The defaults are listed by
 `summary()` under `method nuts`. What data the priors expect can be checked before fitting
 with the [prior predictive check](python.md#the-prior-predictive-check).
+
+### A prior on a formula
+
+Knowledge often concerns a combination rather than one quantity: a half-life of about 6 h
+when the model has `ke`, a clearance-to-volume ratio. A `prior` line whose left side is a
+formula of the estimated quantities says so:
+
+```text
+prior t_half = log(2)/ke ~ lognormal(median=6, sdlog=0.3)
+prior CL/V ~ lognormal(median=0.1, sdlog=0.5)
+```
+
+- **What the formula reads.** The formula reads estimated quantities by name. A parameter
+  that varies between units stands for its median, or its mean for a normal. Its name is
+  optional (`t_half`).
+- **What it does.** Its density at the formula's value is multiplied into the priors of the
+  quantities it reads, as an extra factor:
+    - with `optimize` and `laplace`, as written priors are, so the estimates are the posterior
+      mode;
+    - with `nuts`, in the posterior;
+    - `saem` refuses it, as it refuses written priors.
+- **What it is not.** It is a **soft constraint, not the prior of the formula**. The prior
+  the formula ends up with is the product's: the factor and the priors of the quantities it
+  reads together. With a wide prior on the rate constant the two are close. With a narrow
+  one they meet in between. Take `prior k ~ lognormal(median=0.2, sdlog=0.3)` together with
+  `prior t_half = log(2)/k ~ lognormal(median=6, sdlog=0.3)`: the half-life gets a prior
+  median of about 4.4, not 6. The factor is the lognormal *density* of the half-life, which
+  carries a 1/t term, so it is not quite the plain average on the log scale.
+
+The printout and the passport say which kind of prior a line is. A named factor is also a
+[named prediction](results.md#named-predictions), so
+`tf.prior_predictive(problem, summaries=True)` shows the prior it actually gives beside the
+one written (for the pair above):
+
+```text
+named predictions: prior, 2000 draws
+  t_half = log(2)/k: median 4.352, 95 % 2.824 to 6.627; the factor as written 95 % 3.358 to 10.79
+```
+
+The prior draws are drawn from the quantities' priors and resampled by the factor's weight. A
+warning says when few draws carry the weight: the factor and those priors then disagree
+strongly.

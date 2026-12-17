@@ -147,6 +147,11 @@ def passport(result) -> Passport:
         lines.append(f"near zero: {near_zero}")
     if getattr(result, "with_priors", None) is not None:
         lines.append("written priors used: the estimates are the posterior mode")
+    for f in getattr(p, "_factors", []):
+        lines.append(
+            f"prior factor {f.factor}: a soft constraint multiplied into the priors "
+            f"of the quantities it reads, not the prior of {f.factor.expression}"
+        )
     sections.append(("The run", lines))
 
     # the likelihood contract
@@ -177,6 +182,13 @@ def passport(result) -> Passport:
     if result.method == "nuts":
         lines = ["for NUTS, ridges show as quantities the data say little about (below and "
                  "in the findings); the priors bound them."]  # fmt: skip
+    ident = _ident(result)
+    if ident is not None:
+        lines += ident.lines()
+        data["rank check"] = ident.to_dict()
+    else:
+        lines.append("numerical rank check: not run (tf.identifiability(problem) before the "
+                     "fit, or result.identifiability() after it)")  # fmt: skip
     sections.append(("Ridges and determined combinations", lines))
     data["ridges"] = [f.evidence for f in ridge]
 
@@ -200,10 +212,25 @@ def passport(result) -> Passport:
 
     # 6. named predictions
     preds = getattr(result, "_predictions", {}) or {}
-    lines = [f"{name}: {pr.summary()}" for name, pr in preds.items()] or [
-        "none (result.predict(..., name=) adds one)"]  # fmt: skip
-    sections.append(("Named predictions", lines))
+    lines = [f"{name}: {pr.summary()}" for name, pr in preds.items()]
     data["predictions"] = {name: pr.summary() for name, pr in preds.items()}
+    done = getattr(result, "_summaries", {}) or {}
+    shown = []
+    for name, out in done.items():  # each computed named prediction, the last computed
+        rows = out.table[out.table["name"] == name]
+        part = _summary_lines(out, rows)
+        lines += part
+        shown.append(name)
+    data["named predictions"] = {
+        name: {**out.table[out.table["name"] == name].iloc[0].to_dict(), "kind": out.kind}
+        for name, out in done.items()
+    }
+    for s in getattr(result.problem, "_summaries", []):
+        if s.name not in shown:
+            lines.append(f"{s.text()}: not computed (result.predict(summaries=True))")
+    if not lines:
+        lines = ["none (a predict line, or result.predict(..., name=), adds one)"]
+    sections.append(("Named predictions", lines))
     prior = getattr(result.problem, "prior_predictions", {}) or {}
     if prior:
         sections.append(("Prior predictions",
@@ -240,6 +267,7 @@ def _quantities(result, doctor) -> pd.DataFrame:
         if f.check == "prior and data":
             contraction = f.evidence
     profiles = getattr(result, "_profiles", {}) or {}
+    ident = _ident(result)
     rows = []
     for i, n in enumerate(names):
         r = t.iloc[i]
@@ -251,6 +279,7 @@ def _quantities(result, doctor) -> pd.DataFrame:
             "CI 97.5 %": float(r["CI 97.5 %"]),
             "determined": "not (ridge)" if n in ridge else "weakly" if n in weak else "yes",
             "profile": _shape(profiles[n]) if n in profiles else "",
+            "structural": _structural(ident, n),
             "prior": _prior(result, n),
         }
         if nuts:
@@ -258,6 +287,34 @@ def _quantities(result, doctor) -> pd.DataFrame:
             row["posterior SD / prior SD"] = float(c) if c is not None else float("nan")
         rows.append(row)
     return pd.DataFrame(rows)
+
+
+def _summary_lines(out, rows) -> list[str]:
+    """One named prediction's lines from a ``Summaries`` (its row in ``rows``)."""
+    from .summaries import Summaries
+
+    one = Summaries(rows, out.kind, None, out.n, "")
+    head, *body = one.lines()
+    return [line.strip() + f" ({out.kind})" for line in body]
+
+
+def _ident(result):
+    """The rank check run after the fit (``result.identifiability()``), else the one run on
+    its problem before (``tf.identifiability(problem)``), else None."""
+    return (getattr(result, "_identifiability", None)
+            or getattr(result.problem, "_identifiability", None))  # fmt: skip
+
+
+def _structural(ident, name: str) -> str:
+    """One quantity's numerical structural evidence, short."""
+    if ident is None:
+        return "not checked"
+    s = ident.status(name)
+    if s.startswith("not determined"):
+        return "not determined (rank check)"
+    if s.startswith("weak"):
+        return "sloppy (rank check)"
+    return "determined" if s == "determined" else "-"
 
 
 FLAT = 1.0  # a profile side that rose by less than this (-2LL) is flat

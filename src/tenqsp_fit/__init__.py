@@ -31,11 +31,13 @@ from .distributions import (
 )
 from .errors import FitTextError, ProblemError
 from .fit import fit
+from .identifiability import identifiability
 from .laplace import Laplace
 from .likelihood import Objective, objective
 from .optimize import Result
 from .problem import Problem
 from .results import prior_predictive
+from .summaries import summary
 from .text import load
 from .units import Observations, Unit
 
@@ -62,6 +64,7 @@ __all__ = [
     "fit",
     "fix",
     "gamma",
+    "identifiability",
     "load",
     "logitnormal",
     "lognormal",
@@ -72,6 +75,7 @@ __all__ = [
     "prior_predictive",
     "proportional",
     "student",
+    "summary",
     "uniform",
     "weibull",
 ]

@@ -91,19 +91,53 @@ class Prediction:
         return f"<Prediction {self.name}: {self.summary()}>"
 
 
-def predict(result, *, regimen=None, times, outputs=None, covariates=None, name=None,
+def predict(result, *, regimen=None, times=None, outputs=None, covariates=None, name=None,
             n: int = 200, between_units: bool = False, seed: int = 0,
-            experiment=None) -> Prediction:  # fmt: skip
+            experiment=None, summaries=None, bounds=None):  # fmt: skip
     problem = result.problem
     obj = result.objective
+    if summaries is not None:
+        for key, v in (("times", times), ("regimen", regimen), ("outputs", outputs),
+                       ("name", name), ("experiment", experiment)):  # fmt: skip
+            if v is not None:
+                raise ValueError(
+                    f"predict: {key}= is for curves; a named prediction carries "
+                    "its own window, regimen and experiment (tf.summary(...))."
+                )
+        if between_units:
+            raise ValueError("predict: named predictions are the typical unit's; "
+                             "between_units= is for curves.")  # fmt: skip
+        if isinstance(n, bool) or not isinstance(n, int) or n < 2:
+            raise ValueError(f"predict: n is a whole number of at least 2, got {n!r}.")
+        from .summaries import from_fit
+
+        return from_fit(result, summaries, n=n, seed=seed, covariates=covariates, bounds=bounds)
+    if bounds is not None:
+        raise ValueError("predict: bounds= is for named predictions (summaries=...).")
+    if times is None:
+        raise ValueError("predict: give times= (curves) or summaries= (named predictions: "
+                         "True for the problem's predict lines).")  # fmt: skip
     times, outputs, covariates = _arguments(problem, obj, "predict", "fit", regimen=regimen,
                                             times=times, outputs=outputs, n=n, seed=seed,
                                             covariates=covariates,
                                             between_units=between_units)  # fmt: skip
-    # ---- the draws of the quantities
+    rng = np.random.default_rng(seed)
+    X, kind = _fit_draws(result, n, rng)
+    n = len(X)
+    pr = _run(problem, obj, X, kind, rng, regimen=regimen, times=times, outputs=outputs,
+              covariates=covariates, between_units=between_units, name=name,
+              who="predict", experiment=experiment)  # fmt: skip
+    if name is not None:
+        result.__dict__.setdefault("_predictions", {})[name] = pr
+    return pr
+
+
+def _fit_draws(result, n, rng):
+    """``n`` sets of the quantities from what the fit knows, and their kind: posterior
+    draws after nuts, the estimates' normal approximation after optimize and laplace (the
+    first row the estimates), or the estimates alone without standard errors."""
     from .optimize import to_x
 
-    rng = np.random.default_rng(seed)
     draws = getattr(result, "draws", None)
     if draws is not None and len(draws):
         k = draws[list(result.names)].to_numpy()
@@ -122,12 +156,7 @@ def predict(result, *, regimen=None, times, outputs=None, covariates=None, name=
             U[0] = u0  # the first draw is the estimates themselves
             X = np.asarray(jax.vmap(lambda u: to_x(u, sc))(jnp.asarray(U)))
             kind = APPROXIMATE
-    pr = _run(problem, obj, X, kind, rng, regimen=regimen, times=times, outputs=outputs,
-              covariates=covariates, between_units=between_units, name=name,
-              who="predict", experiment=experiment)  # fmt: skip
-    if name is not None:
-        result.__dict__.setdefault("_predictions", {})[name] = pr
-    return pr
+    return X, kind
 
 
 def _arguments(problem, obj, who, whose, *, regimen, times, outputs, n, seed, covariates,
@@ -188,6 +217,39 @@ def _run(problem, obj, X, kind, rng, *, regimen, times, outputs, covariates, bet
     """The model run once per row of ``X`` (the quantities) at ``times`` under ``regimen``:
     the typical unit, and with ``between_units`` a new unit (scores drawn from ``rng``); with
     experiments, a unit of ``experiment``."""
+    curves, ran = _curves(problem, obj, X, rng, regimen=regimen, times=times, outputs=outputs,
+                          covariates=covariates, between_units=between_units, who=who,
+                          experiment=experiment)  # fmt: skip
+    failed = int((~ran).sum())
+    if failed == len(X):
+        raise RuntimeError(f"{who}: the model failed for all {len(X)} draws.")
+
+    rows = []
+    for o in outputs:
+        f = curves["typical"][o][ran]
+        cols = {"median": np.median(f, axis=0), "2.5 %": np.percentile(f, 2.5, axis=0),
+                "97.5 %": np.percentile(f, 97.5, axis=0)}  # fmt: skip
+        if between_units:
+            g = curves["new"][o][ran]
+            cols["new unit 5 %"] = np.percentile(g, 5, axis=0)
+            cols["new unit 95 %"] = np.percentile(g, 95, axis=0)
+        rows.append(pd.DataFrame({"time": times, "output": o, **cols}))
+    table = pd.concat(rows, ignore_index=True)
+    label = name or ("prior prediction" if kind == PRIOR else "prediction")
+    if experiment is None and getattr(problem, "_names", None):
+        experiment = problem._names[0]
+    if experiment is not None:
+        label = f"{label} ({experiment})" if name is None else label
+    return Prediction(name=label, kind=kind, table=table, n=len(X), failed=failed,
+                      between_units=between_units, regimen=_regimen_text(regimen),
+                      covariates=covariates)  # fmt: skip
+
+
+def _curves(problem, obj, X, rng, *, regimen, times, outputs, covariates, between_units, who,
+            experiment=None):  # fmt: skip
+    """The model's curves at ``times`` for each row of ``X``: ``({"typical": {output:
+    (draws, times)}, "new": ...}, ran)``, ``ran`` False for a draw whose run failed (values
+    far out in the tails)."""
     import tenqsp as tq
 
     cond = getattr(obj, "_cond", obj)
@@ -231,34 +293,11 @@ def _run(problem, obj, X, kind, rng, *, regimen, times, outputs, covariates, bet
             parts.append({o: np.asarray(out[o])[:, 0, :] for o in outputs})
         curves[key] = {o: np.concatenate([p[o] for p in parts]) for o in outputs}
 
-    # ---- a run that failed (values far out in the tails) is left out, and counted
     ran = np.ones(len(X), bool)
     for c in curves.values():
         for v in c.values():
             ran &= np.all(np.isfinite(v), axis=1)
-    failed = int((~ran).sum())
-    if failed == len(X):
-        raise RuntimeError(f"{who}: the model failed for all {len(X)} draws.")
-
-    rows = []
-    for o in outputs:
-        f = curves["typical"][o][ran]
-        cols = {"median": np.median(f, axis=0), "2.5 %": np.percentile(f, 2.5, axis=0),
-                "97.5 %": np.percentile(f, 97.5, axis=0)}  # fmt: skip
-        if between_units:
-            g = curves["new"][o][ran]
-            cols["new unit 5 %"] = np.percentile(g, 5, axis=0)
-            cols["new unit 95 %"] = np.percentile(g, 95, axis=0)
-        rows.append(pd.DataFrame({"time": times, "output": o, **cols}))
-    table = pd.concat(rows, ignore_index=True)
-    label = name or ("prior prediction" if kind == PRIOR else "prediction")
-    if experiment is None and getattr(problem, "_names", None):
-        experiment = problem._names[0]
-    if experiment is not None:
-        label = f"{label} ({experiment})" if name is None else label
-    return Prediction(name=label, kind=kind, table=table, n=len(X), failed=failed,
-                      between_units=between_units, regimen=_regimen_text(regimen),
-                      covariates=covariates)  # fmt: skip
+    return curves, ran
 
 
 def _covariates(problem, given, *, who: str = "predict", whose: str = "fit") -> dict:

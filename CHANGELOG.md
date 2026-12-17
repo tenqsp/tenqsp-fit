@@ -17,6 +17,32 @@ versioning; `0.x` releases may change the API.
   link, residual patterns are checked by experiment, `predict(experiment=)` predicts for a
   unit of one experiment, the passport lists each experiment's data, and `held out
   experiment` holds out whole experiments when nothing in them is their own.
+- **A prior on a formula.** `prior t_half = log(2)/ke ~ lognormal(median=6, sdlog=0.3)`
+  multiplies the formula's density into the priors of the quantities it reads.
+  - It is used with `optimize` and `laplace` (posterior mode) and with `nuts`.
+  - It is a soft constraint, not the formula's prior; the printout and the passport say so.
+  - A named one is a named prediction: `tf.prior_predictive(problem, summaries=True)` shows
+    the prior it actually gives beside the one written. The prior draws are resampled by its
+    weight.
+- **Named predictions.** A `predict` line names one number from the model's curves:
+  `predict cmax = max(conc) from 0 to 24 with dose 4` (`p.predict(...)`, or
+  `tf.summary(...)` with any regimen). The functions are `min`, `max`, `tmin`, `tmax`, `auc`,
+  `mean`, `at(X, t)`, `time_below` and `time_above`, combined with arithmetic.
+  - `result.predict(summaries=True)` gives each with its interval (posterior or approximate),
+    its interval from the priors, and how much the data narrowed it (the contraction).
+  - After `optimize` and `laplace`, `bounds="profile"` gives confidence bounds along the
+    profiles instead: bounds, not quantiles.
+  - `tf.prior_predictive(problem, summaries=True)` gives them from the priors before
+    fitting.
+  - The passport lists them.
+- **The numerical rank check.** `tf.identifiability(problem)`, before fitting, asks whether
+  any data of the problem's design, however dense and exact, could tell the quantities apart.
+  At 5 points drawn from the priors, it splits the sensitivities of the typical unit's curves
+  into singular values. A direction is reported as not determined only when it is weak at
+  every point, stays weak on a finer grid, shrinks at tighter tolerances, and a step along it
+  leaves the outputs unchanged. Directions that are only sloppy are listed apart.
+  `result.identifiability()` checks the estimates as well. The passport gives each quantity's
+  verdict and the check's report.
 - **Variability between studies and sites.** A `group STUDY, SITE` line (`p.group("STUDY",
   "SITE")`) names levels above the unit, outer to inner, any number of them, and a
   distribution takes a spread at each (`lognormal(median=1, sdlog=0.2, sdlog_study=0.2,

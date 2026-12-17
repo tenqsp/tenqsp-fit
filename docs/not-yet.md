@@ -42,7 +42,7 @@ something else.
 | a VPC of a link with a written likelihood | — |
 | ArviZ data after `optimize` and `laplace` | `result.table()`, `result.cov`, `result.corr`; `result.to_arviz()` after `nuts` |
 | the expected standard errors of a planned design, and comparing designs | simulate the design (`result.predict`, or TenQSP) and fit the simulated data |
-| confidence intervals of predictions after `optimize` and `laplace` beyond the standard errors | `result.predict()` gives intervals from the estimates' normal approximation, labelled approximate; after `nuts` they are posterior intervals |
+| confidence bounds of whole curves after `optimize` and `laplace` | `result.predict()` gives intervals from the estimates' normal approximation, labelled approximate (after `nuts`, posterior intervals); for one number from a curve, [named predictions](guide/results.md#named-predictions) with `bounds="profile"` |
 | the sandwich covariance for `optimize` (one set of parameters) | standard errors from the Hessian; `options se=sandwich` works with `laplace` and `saem` |
 | `result.loo()`, `result.ppc()` and `options se=sandwich` with group levels | the VPC, NPDE and the exact −2LL; standard errors from the Hessian |
 | bootstrap, stochastic simulation and estimation | — |

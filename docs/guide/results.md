@@ -669,6 +669,89 @@ is labelled approximate; after `nuts` it comes from the posterior draws. `pred.p
 conc from 0 to 48 (bolus 4 into depot at t = 0; bolus 4 into depot at t = 12; bolus 4 into depot at t = 24); approximate (from the standard errors), 200 draws; with a new unit's 90 % range
 ```
 
+## Named predictions
+
+Often the question is one number, not a curve: the peak, the area under the curve, the lowest
+neutrophil count. A `predict` line names it:
+
+```text
+predict cmax = max(conc) from 0 to 24 with dose 4
+predict t_max = tmax(conc) from 0 to 24 with dose 4
+predict auc24 = auc(conc) from 0 to 24 with dose 4
+predict c12 = at(conc, 12) with dose 4
+predict above5 = time_above(conc, 5) from 0 to 24 with dose 4
+```
+
+| Function | Gives |
+|---|---|
+| `min(X)`, `max(X)` | the lowest and highest value |
+| `tmin(X)`, `tmax(X)` | the time of the lowest and highest value |
+| `auc(X)` | the area under the curve (trapezoids) |
+| `mean(X)` | the area over the window's length |
+| `at(X, t)` | the value at time `t` |
+| `time_below(X, c)`, `time_above(X, c)` | the time spent below or above `c` |
+
+`X` is an observable of the model. The functions combine with numbers, `+ - * / ^` and `exp`,
+`log`, `log10`, `sqrt`, `abs`: `predict swing = max(conc) / min(conc) from 0 to 24 with dose 4`.
+
+- **The window.** `from ... to ...` sets the window. Without it the window runs from 0 to
+  the data's last measurement.
+- **The curve.** The typical unit's curve is computed at 1001 times over the window, plus
+  every `at` time.
+- **The doses.** When the doses come from the data, `with dose 4` gives one dose at time 0
+  into the compartment of the `doses` line. Without it the line is refused, because the
+  model alone has no dose. For any other regimen, use Python:
+
+  ```python
+  tf.summary("trough", "at(conc, 23.9)", regimen=tq.bolus("depot", 4, times=[0, 12]))
+  ```
+
+After fitting [theophylline](../start/quickstart-population.md) with these lines:
+
+```python
+s = result.predict(summaries=True)   # the problem's predict lines; or a list of names
+print(s)
+```
+
+```text
+named predictions: approximate (from the standard errors), 200 draws
+  cmax = max(conc): median 7.211, 95 % 6.455 to 7.936; prior 95 % 0.03933 to 545.7, contraction 0.98
+  t_max = tmax(conc): median 1.968, 95 % 1.488 to 2.501; prior 95 % 0.1194 to 24, contraction 0.90
+  auc24 = auc(conc): median 86.5, 95 % 77.99 to 94.76; prior 95 % 0.7062 to 2930, contraction 0.98
+  c12 = at(conc, 12): median 3.256, 95 % 2.904 to 3.573; prior 95 % 0.0003788 to 70.27, contraction 0.99
+  above5 = time_above(conc, 5): median 6.375, 95 % 5.095 to 7.419; prior 95 % 0 to 23.99, contraction 0.90
+```
+
+Each named prediction comes with:
+
+- **its median and 95 % interval**, from the same draws as `predict`: posterior after `nuts`,
+  approximate (from the standard errors) after `optimize` and `laplace`;
+- **the same from the priors**, written or default as under [`method nuts`](../methods/nuts.md);
+- **the contraction**: 1 minus the width of the fit's 95 % interval over the prior's. The
+  widths are on the log scale when every value is positive. A contraction near 1 means the
+  data determine the number, even when the quantities behind it are poorly determined.
+
+`s.table` has the same as columns and `s.draws` has one column per prediction. The passport
+lists each one computed.
+
+**Confidence bounds.** After `optimize` and `laplace`, use
+`result.predict(summaries=True, bounds="profile")`. It computes each named prediction at
+every [profile](#profile-likelihood) point inside the cut-off: along the profiles already
+computed, or, when there are none, along the profiles of the quantities that set the typical
+unit's curve, computed first. The lowest and highest values are the bounds:
+
+```text
+named predictions: confidence bounds (along the profiles)
+  cmax = max(conc): estimate 7.3; bounds 6.728 to 7.896 (26 profile points)
+  along the profiles of ka.median, CL.median, ke: the lowest and highest value at the points within the cut-off; bounds, not quantiles
+```
+
+These are bounds of a confidence set, not quantiles of a distribution, so the table has no
+median and no `draws`.
+
+Before the fit, `tf.prior_predictive(problem, summaries=True)` gives the named predictions
+from the priors alone.
+
 ## The fitted model
 
 `result.model()` is the TenQSP model with the values of the fit in: every model parameter the

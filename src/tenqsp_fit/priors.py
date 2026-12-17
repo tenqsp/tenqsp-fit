@@ -33,7 +33,7 @@ from jax.scipy.stats import norm
 
 from .distributions import Distribution, Fixed, _num
 
-__all__ = ["DEFAULT_SDLOG", "LKJ_ETA", "Prior", "log_density", "priors"]
+__all__ = ["DEFAULT_SDLOG", "LKJ_ETA", "Factor", "Prior", "factors", "log_density", "priors"]
 
 DEFAULT_SDLOG = 2.0  # default prior of a positive quantity: 95 % within a factor exp(2*1.96) = 50
 DEFAULT_SD_FACTOR = 2.0  # default prior of a quantity of any sign: SD twice its start
@@ -304,6 +304,66 @@ def lkj_draw(rng: np.random.Generator, dim: int, n: int, eta: float = LKJ_ETA) -
     return out
 
 
+@dataclass(frozen=True)
+class Factor:
+    """A prior factor on a function of the estimated quantities (``prior t_half =
+    log(2)/ke ~ lognormal(median=6, sdlog=0.3)``): its density at the function's value is
+    multiplied into the priors, a soft constraint; it is not the prior the function then
+    has (the product's). ``name`` (the expression itself when none is written)."""
+
+    name: str
+    expression: str
+    dist: Distribution
+    named: bool
+
+    def __str__(self) -> str:
+        head = f"{self.name} = {self.expression}" if self.named else self.expression
+        return f"{head} ~ {self.dist}"
+
+    def reads(self) -> list[str]:
+        import tenqsp as tq
+
+        return list(tq.formula(self.expression).names)
+
+
+def factor_quantity(problem, names, name: str) -> str | None:
+    """The estimated quantity a name in a prior factor stands for: itself, or for a
+    parameter varying between units its median or mean (its first argument)."""
+    if name in names:
+        return name
+    for d in problem._varying():
+        if d.name == name:
+            q = f"{d.name}.{d.dist.args[0][0]}"
+            return q if q in names else None
+    return None
+
+
+def factors(problem, names) -> list[tuple[Factor, object, list[int]]]:
+    """Each prior factor, its function (``fn(*values)``, JAX) and the indices in ``names``
+    of the quantities it reads (problems are reported by ``problem.check()``)."""
+    import tenqsp as tq
+
+    out = []
+    index = {n: i for i, n in enumerate(names)}
+    for decl in getattr(problem, "_factors", []):
+        f = getattr(decl, "factor", decl)
+        form = tq.formula(f.expression)
+        reads = list(form.names)
+        qs = [factor_quantity(problem, names, n) for n in reads]
+        if any(q is None for q in qs):
+            continue
+        out.append((f, form.jax(reads), [index[q] for q in qs]))
+    return out
+
+
+def factor_log_density(terms, x):
+    """The prior factors' log-density at ``x`` (0 without factors)."""
+    lp = 0.0
+    for f, fn, idx in terms:
+        lp = lp + log_density(f.dist, fn(*[x[i] for i in idx]))
+    return lp
+
+
 def written_penalty(problem, names, x0, scales):
     """-2 log of the written priors as a JAX function of x (the term ``optimize`` and
     ``laplace`` add to -2LL, so their estimates are the posterior mode), or None when no prior
@@ -312,12 +372,14 @@ def written_penalty(problem, names, x0, scales):
     from .optimize import statistical
 
     ps = priors(problem, names, x0, statistical(scales), defaults=False)[0]
-    if not ps:
+    terms = factors(problem, names)
+    if not ps and not terms:
         return None
     index = {n: i for i, n in enumerate(names)}
     at = [(index[p.name], p) for p in ps]
 
     def penalty(x):
-        return -2.0 * sum(p.log_density(x[i]) for i, p in at)
+        lp = sum(p.log_density(x[i]) for i, p in at) if at else 0.0
+        return -2.0 * (lp + factor_log_density(terms, x))
 
     return penalty

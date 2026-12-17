@@ -33,7 +33,7 @@ _AT_START = re.compile(rf"at\s+{_NAME}\s*=")
 _OPENERS, _CLOSERS = "([{", ")]}"
 KEYWORDS = (
     "fit data unit occasion group interpolate held doses observe ignore estimate fix correlate "
-    "error likelihood censor prior method options experiment"
+    "error likelihood censor prior predict method options experiment"
 ).split()
 
 
@@ -297,7 +297,8 @@ class _Reader:
     # the problem's lists, to tag new declarations with their line
     def _lists(self):
         p = self.p
-        return [p._links, p._params, p._correlations, p._defines, p._errors, p._censors, p._priors]
+        return [p._links, p._params, p._correlations, p._defines, p._errors, p._censors, p._priors,
+                p._factors]  # fmt: skip
 
     def _count(self):
         return [len(x) for x in self._lists()]
@@ -514,6 +515,24 @@ class _Reader:
             raise _Problem("write prior CL ~ lognormal(median=0.04, sdlog=0.5).")
         name, dist = parts
         self.p.prior(name, _distribution(dist, "prior", between_units=False))
+
+    def st_predict(self, rest: str, st: _Statement) -> None:
+        parts = _split_at(rest, "=")
+        if parts is None:
+            raise _Problem("write predict nadir = min(ANC) from 0 to 672 (a name, =, a function "
+                           "of the observables, and optionally the window).")  # fmt: skip
+        name, expr = parts
+        times = dose = None
+        m = re.fullmatch(r"(.*?)\s+with\s+dose\s+(\S+)", expr.strip(), re.S)
+        if m:
+            expr, dose = m.group(1), _number(m.group(2), "predict: with dose")
+        m = re.fullmatch(r"(.*?)\s+from\s+(\S+)\s+to\s+(\S+)", expr.strip(), re.S)
+        if m:
+            expr = m.group(1)
+            times = (_number(m.group(2), "predict: from"), _number(m.group(3), "predict: to"))
+        self.p.predict(name.strip(), expr.strip(), times=times, dose=dose)
+        owner = getattr(self.p, "_parent", self.p)
+        owner._summaries[-1].origin = st.origin
 
     def st_method(self, rest: str, st: _Statement) -> None:
         if not rest:
