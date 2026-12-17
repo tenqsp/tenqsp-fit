@@ -935,6 +935,13 @@ class Result:
                        seed=seed, experiment=experiment, summaries=summaries,
                        bounds=bounds)  # fmt: skip
 
+    def prior_sensitivity(self, **kw):
+        """For ``method nuts``: how much each quantity depends on the priors and on the
+        likelihood (``tenqsp_fit.sensitivity``)."""
+        from .sensitivity import prior_sensitivity
+
+        return prior_sensitivity(self, **kw)
+
     def plot_diagnostics(self):
         """One figure: goodness of fit, the visual predictive check (200 simulations), and the
         path of the fit (each start's, or each chain's). Returns the figure."""

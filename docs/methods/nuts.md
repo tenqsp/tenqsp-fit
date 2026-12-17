@@ -73,6 +73,52 @@ or a default, centred on the starting value, by its estimation scale:
 Written priors are also used by [`optimize`](optimize.md) and [`laplace`](laplace.md) (which
 then give the posterior mode); the defaults by `nuts` only.
 
+### How much the answer depends on the priors
+
+`result.prior_sensitivity()` asks, for each quantity, how far its posterior would move if
+the priors were a little stronger or weaker, and the same for the data. It reweights the
+draws already made, as if the priors (or the likelihood) were raised to the power 0.99 and
+1.01, so there is no refit. This is the power-scaling check of the R package priorsense, and
+the numbers are those of arviz-stats' `psense_summary`.
+
+With `summaries=True` the named predictions (`predict` lines and named prior factors) are
+checked too; they are solved at up to 1000 of the draws. Below, a one-subject fit with a
+third rate constant, `kb`, that no measured output depends on:
+
+```text
+prior sensitivity: power scaling of the priors and of the likelihood, 2000 draws, no refit
+  k: prior 0.031, likelihood 0.194
+  V: prior 0.029, likelihood 0.208
+  kb: prior 1.984, likelihood 0.160; the prior decides it (weak likelihood); follows its prior (95 % width 99% of the prior's): the data say little about it; its spread is the prior's, a default prior: its reach is arbitrary
+  C.proportional: prior 0.131, likelihood 0.865; prior-data conflict?
+  Pareto k 0.06 (prior), -0.06 (likelihood): the reweighting is reliable
+```
+
+How to read it:
+
+- **The two numbers.** Each is how far the quantity's distribution moves per unit of
+  power, as a cumulative Jensen–Shannon distance. Above 0.05 the quantity is sensitive.
+- **The diagnosis:**
+    - *Sensitive to the likelihood only* is what a fit should give: the data decide it.
+    - *Sensitive to the prior only* means the prior decides it: the likelihood is weak.
+    - *Sensitive to both* is reported as a possible prior-data conflict: the prior and the
+      data pull in different directions.
+- **This example:**
+    - `k` and `V` are decided by the data.
+    - `kb` *follows its prior*: its posterior is as wide as its prior and centred where it
+      is, so the data say nothing about it. With a default prior, its spread is arbitrary.
+      Such a quantity is reported this way whatever its likelihood number, which the draws'
+      autocorrelation inflates.
+    - The error SD, from five measurements, is pulled both ways by its default prior and the
+      data.
+- **Held at the edge.** A quantity with 5 % or more of its draws beyond its prior's 0.5 %
+  or 99.5 % quantile is reported as held there: the data push it to the edge of the prior,
+  and the prior stops it.
+- **Pareto k** says whether the reweighting can be trusted. Above about 0.7, the numbers
+  are rough.
+
+The passport has a section with the check: the one computed, or else the quantities' alone.
+
 ## How a run goes
 
 1. **The starting point**: the fast fit, [`laplace`](laplace.md) when parameters vary,
@@ -193,6 +239,9 @@ posterior itself gives each quantity's interval.
   [`laplace`](laplace.md) does not have this limit.
 
 ## References
+
+- Kallioinen N, Paananen T, Bürkner P-C, Vehtari A. Detecting and diagnosing prior and
+  likelihood sensitivity with power-scaling. *Stat Comput* 2024;34:57.
 
 - Hoffman MD, Gelman A. The No-U-Turn Sampler: adaptively setting path lengths in Hamiltonian
   Monte Carlo. *J Mach Learn Res* 2014;15:1593–1623.

@@ -401,6 +401,7 @@ it as `passport.md` and `passport.json`. Its sections:
 | Ridges and determined combinations | the ridges, the condition number, the eigenvalues of the correlation matrix of the estimates, and the rank check (run after the fit, or on the problem before it) |
 | The doctor's findings | the findings above, other than the numerical ones |
 | Numerical checks | the tolerance and gradient checks, failed runs with their causes, starts redrawn |
+| Prior sensitivity | after `nuts`: how much each quantity depends on the priors and on the data ([power scaling](../methods/nuts.md#how-much-the-answer-depends-on-the-priors)) |
 | Named predictions | each `result.predict(..., name=...)` |
 | Prior predictions | each `tf.prior_predictive(problem, times=..., name=...)` made before the fit (only when there are any) |
 | TenQSP's reports | the model's `validate()`, `diagnostics()` of a run at the estimates with how well the ledger closed, and `explain()` with its list of numerical safeguards |

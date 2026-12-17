@@ -192,6 +192,20 @@ def passport(result) -> Passport:
     sections.append(("Ridges and determined combinations", lines))
     data["ridges"] = [f.evidence for f in ridge]
 
+    # 3b. prior sensitivity (nuts): the one computed, else the quantities' (no model run)
+    if result.method == "nuts":
+        sens = getattr(result, "_sensitivity", None)
+        if sens is None:
+            try:
+                sens = result.prior_sensitivity()
+            except Exception as e:  # noqa: BLE001 - the passport reports, never fails
+                sens = None
+                sections.append(("Prior sensitivity", [f"not computed: {e}"]))
+        if sens is not None:
+            sections.append(("Prior sensitivity", [sens.__repr__().splitlines()[0]]
+                             + sens.lines()))  # fmt: skip
+            data["prior sensitivity"] = sens.to_dict()
+
     # 4. findings
     main = [f for f in doctor.findings if f.check not in _NUMERICAL + ("determination",)]
     sections.append(("The doctor's findings", _finding_lines(main) or ["none"]))

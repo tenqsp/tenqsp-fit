@@ -5,6 +5,18 @@ versioning; `0.x` releases may change the API.
 
 ## [Unreleased]
 
+### Added
+- **Prior sensitivity after `nuts`.** `result.prior_sensitivity()` reports how far each
+  quantity's posterior would move if the priors, or the likelihood, were a little stronger or
+  weaker. It reweights the existing draws by power scaling, as the R package priorsense does,
+  with Pareto k for each reweighting; there is no refit.
+  - Each quantity is diagnosed as decided by the data, decided by the prior (weak
+    likelihood), or a possible prior-data conflict.
+  - Also flagged: a quantity whose posterior simply follows its prior, and one held at the
+    edge of its prior.
+  - `summaries=True` checks the named predictions too.
+  - The passport shows the check.
+
 ## [0.8.0] — 2026-12-17
 Several experiments in one fit, variability between studies and sites (any depth, with
 `laplace`, `nuts` and `saem`), the numerical rank check before fitting, named predictions

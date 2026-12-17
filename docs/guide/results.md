@@ -104,6 +104,7 @@ RSE and interval columns are empty. A `note:` line under the table reports a sta
 | `result.doctor()` | the doctor's findings (`.table()` as a DataFrame) |
 | `result.patterns()` | residual patterns: where the fit misses the data systematically |
 | `result.loo()` | leave-one-out cross-validation (PSIS-LOO) with LOO-PIT (below) |
+| `result.prior_sensitivity()` | after `nuts`: how much each quantity depends on the priors and on the data ([power scaling](../methods/nuts.md#how-much-the-answer-depends-on-the-priors)) |
 | `result.ppc()` | posterior predictive checks with statistics of your choice (below) |
 | `result.model()` | the TenQSP model with the fitted values in (below) |
 
