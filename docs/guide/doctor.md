@@ -280,6 +280,30 @@ On 4 cells the diffusion coefficient is 2.5 SE off, with an interval that does n
 40 cells move the predictions by 0.26 residual SD and are flagged. How fine a grid must be
 depends on how precise the data are.
 
+The infection-age model of the [QSP quickstart](../start/quickstart-qsp.md), 100 cells of age,
+`result.grid_audit(refit=True)` (11 minutes):
+
+```text
+grid audit: a 100 -> 200 cells; at the estimates and 20 draws
+log10(bact): largest change 2 residual SD (draw 7, measurement 10); at the estimates 1.2  <- too coarse
+log10(phage): largest change 0.022 residual SD (draw 14, measurement 1); at the estimates 0.0037
+-2LL at the estimates: -34.5421 (working), -34.8791 (refined), change -0.337  <- over 0.2
+gradient at the estimates: its change would move an estimate by up to 0.052 SE (one Newton step)
+refitted g: 0.98104 -> 0.9811 (+0.0018 SE)
+refitted k: 4.7291e-08 -> 4.817e-08 (+0.058 SE)
+refitted beta: 36.579 -> 36.744 (+0.034 SE)
+refitted tau: 0.41603 -> 0.42196 (+0.086 SE)
+refitted log10(bact).additive: 0.095005 -> 0.093414 (-0.066 SE)
+refitted log10(phage).additive: 0.11567 -> 0.11473 (-0.038 SE)
+the working grid is too coarse: log10(bact): predictions move by up to 2 residual SD (draw 7, measurement 10); -2LL changes by -0.337
+the refitted estimates move by at most 0.086 SE: the estimates stand; predictions away from them, or the -2LL, need the finer grid
+TenQSP: [note] field 'I', axis 'a': fastest transport crosses a cell in 0.02 time units (|v| up to 1, cells 0.02 wide); with sharp the solver follows the front cell by cell, so its steps are at most about this long.
+```
+
+The estimates are as good on 100 cells as on 200. One bacteria count, the tenth, is predicted
+1.2 residual SD apart on the two grids. Predictions of the counts, and a −2LL compared between
+models, want 200 cells.
+
 ### Weakly determined quantities
 
 A **warning** for each quantity, outside a ridge, whose 95 % interval
