@@ -605,14 +605,13 @@ class Objective:
             if plain and getattr(model, "_doses", ()):
                 who = sorted({str(u.experiment) for u, sc in zip(units, scenarios, strict=True)
                               if sc.regimen is MODEL_DOSES})  # fmt: skip
+                one = len(who) == 1
                 raise ProblemError(
                     [
-                        (
-                            f"the model doses itself, and experiment{'' if len(who) == 1 else 's'} "
-                            f"{', '.join(who)} give{'s' if len(who) == 1 else ''} no doses line while "
-                            f"others do: a fit cannot mix the model's own doses with the data's. Add a "
-                            f"doses line to every experiment, or take the model's doses out."
-                        )
+                        f"the model doses itself, and experiment{'' if one else 's'} "
+                        f"{', '.join(who)} give{'s' if one else ''} no doses line while others "
+                        f"do: a fit cannot mix the model's own doses with the data's. Add a "
+                        f"doses line to every experiment, or take the model's doses out."
                     ]
                 )
             scenarios = [sc if sc.regimen is not MODEL_DOSES

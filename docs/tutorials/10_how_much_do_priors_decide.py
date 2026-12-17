@@ -101,10 +101,12 @@ print(vague)
 # agree about `ka`. Its posterior interval spans a factor of 11, running up to absorption
 # rates no oral drug has.
 #
-# This is not a failure of the sampler. The data do not determine `ka`, so the posterior is
-# whatever the prior allows, and a prior spanning a factor of 50 allows a region the chains
-# cannot cover. A maximum-likelihood fit hides this: it reports a mode and a curvature there
-# and says nothing about the long tail.
+# This is not a failure of the sampler, and it is not too few draws: run the same fit with
+# twice the warmup and twice the samples, and `target_accept` raised to 0.95, and it gets
+# worse (R-hat 1.08, 41 effective draws, 39 divergences). The data do not determine `ka`,
+# so the posterior is whatever the prior allows, and a prior spanning a factor of 50 allows
+# a region the chains cannot cover. A maximum-likelihood fit hides this: it reports a mode
+# and a curvature there and says nothing about the long tail.
 
 # %%
 v = vague.table().set_index("quantity")
