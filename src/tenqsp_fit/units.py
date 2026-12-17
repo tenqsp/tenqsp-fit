@@ -263,13 +263,16 @@ def _num_column(df, col, add, origin, what, exempt=None):
 
 
 # ----------------------------------------------------------------------------- row checks
-def row_problems(df: pd.DataFrame, unit: str | None, add, origin, censored=None) -> None:
+def row_problems(df: pd.DataFrame, unit: str | None, add, origin, censored=None, *,
+                 records=None) -> None:  # fmt: skip
     """Pre-flight checks of the rows: each problem names its rows and what to change.
-    ``censored``: rows a censor line's condition marks (their DV is not read)."""
+    ``censored``: rows a censor line's condition marks (their DV is not read); ``records``:
+    the rows that are records of a unit (``data.record_rows``; default: observation records
+    and doses)."""
     cols = set(df.columns)
     exempt = censored if censored is not None else np.zeros(len(df), bool)
     obs, dose = D.observation_rows(df), D.dose_rows(df)
-    used = obs | dose
+    used = obs | dose if records is None else records
     if "TIME" not in cols:
         add(
             origin,
@@ -440,12 +443,12 @@ def covariate_problems(df, unit, column, add, origin) -> None:
             return
 
 
-def occasion_problems(df, unit, column, add, origin) -> None:
+def occasion_problems(df, unit, column, add, origin, records) -> None:
     """The occasion column: a value on every record, and within a unit each occasion one
     stretch of time (records in time order; an occasion does not come back after another)."""
     if column not in df.columns:
         return
-    used = D.observation_rows(df) | D.dose_rows(df)
+    used = records
     missing = np.flatnonzero(df[column].isna().to_numpy() & used)
     if len(missing):
         add(
@@ -484,7 +487,7 @@ def _occasions(df, column, in_unit, time, observed):
     same time (a trough sampled before the dose that opens the next occasion), it keeps the
     earlier occasion's values, as NONMEM reads the records: the switch is then set just after
     that time."""
-    idx = np.flatnonzero(in_unit & (D.observation_rows(df) | D.dose_rows(df)))
+    idx = np.flatnonzero(in_unit & (observed | D.observation_rows(df) | D.dose_rows(df)))
     labels, starts = [], []
     occ = df[column].to_numpy()
     for i in idx:

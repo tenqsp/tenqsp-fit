@@ -30,6 +30,21 @@ versioning; `0.x` releases may change the API.
   and the shrinkage show them per level; the VPC and `predict` draw new groups for new
   units; the doctor warns about a level with fewer than five groups.
 
+### Fixed
+- **Wrong results with occasions** (since 0.5.0). An `occasion` fit gave wrong results,
+  with no warning, when all three of these held:
+  - the measurements were in a column other than `DV` (`observe conc = CONC`);
+  - the table had no `EVID` column;
+  - the table had no dose records (no `AMT` column, or only zero amounts).
+
+  The occasions were left out: the spread between occasions stayed at its start, and the
+  other estimates were fitted without it. Fits like this need to be run again.
+- The same tables with a `group` line stopped with a `KeyError` naming a unit, and the
+  group checks (a unit in two groups, a site in two studies) did not run. The checks of
+  missing times and unit ids did not run either.
+- Every check now takes as a unit's records the rows the `observe` lines read, and the
+  doses.
+
 ## [0.7.0] — 2026-12-15
 Model checking: NPDE as the R package npde computes them, a prediction-corrected VPC with
 strata, bins and the fraction below the limit, residual patterns in every diagnosis, and

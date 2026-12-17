@@ -174,6 +174,30 @@ def test_the_group_line_is_checked():
         p.check()
 
 
+def test_measurements_in_a_column_other_than_dv():
+    """No EVID, DV or AMT column: the measurements are the rows of the observed column, for
+    the groups and their checks as for the rest."""
+    df = nested_table(["study"]).rename(columns={"DV": "CONC"})
+    p = lin_problem(df, ["study"])
+    p._links.clear()
+    p.observe("E", "CONC")
+    r = tf.fit(p)
+    same = lin_problem(nested_table(["study"]), ["study"])
+    assert r.m2ll == pytest.approx(tf.fit(same).m2ll, abs=1e-6)
+    zero = df.assign(AMT=0.0)  # a dose column with no dose in it (a control arm)
+    p = lin_problem(zero, ["study"])
+    p._links.clear()
+    p.observe("E", "CONC")
+    assert tf.fit(p).m2ll == pytest.approx(r.m2ll, abs=1e-6)
+    bad = df.copy()
+    bad.loc[bad.ID == 1, "STUDY"] = [1, 1, 2, 2, 2]
+    p = lin_problem(bad, ["study"])
+    p._links.clear()
+    p.observe("E", "CONC")
+    with pytest.raises(ProblemError, match="unit 1 is in more than one group"):
+        p.check()
+
+
 def test_experiments_as_the_outer_level(tmp_path):
     df = nested_table(["study", "site"])
     flat = lin_problem(df, ["study", "site"])

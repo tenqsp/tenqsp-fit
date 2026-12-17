@@ -1279,7 +1279,8 @@ class Problem:
                 add(self._groups_origin, f"group: the data have no column '{col}'."
                     f"{nearest(col, columns)}")  # fmt: skip
                 return
-        group_problems(df, self._unit, cols, add, self._groups_origin or self._data)
+        group_problems(df, self._unit, cols, add, self._groups_origin or self._data,
+                       self._record_rows(df))  # fmt: skip
 
     def _group_index(self, units):
         """The units' groups at each level (``groups.Groups``), or None without a group
@@ -1289,8 +1290,14 @@ class Problem:
         from .groups import membership
 
         cols = [c for _, c in self._levels()]
-        return membership(self._data.table, self._unit, [u.id for u in units], cols,
-                          self._levels())  # fmt: skip
+        df = self._data.table
+        return membership(df, self._unit, [u.id for u in units], cols, self._levels(),
+                          self._record_rows(df))  # fmt: skip
+
+    def _record_rows(self, df):
+        """The rows that are records of a unit: measurements (in the columns the observe
+        lines read) and doses."""
+        return D.record_rows(df, [x.column for x in self._links])
 
     def _between_occasions(self) -> list[_Estimate]:
         """The varying quantities with a spread between occasions."""
@@ -1473,7 +1480,7 @@ class Problem:
             elif df is not None:
                 U.occasion_problems(
                     df, self._unit if self._unit in columns else None, self._occasion, add,
-                    self._occasion_origin or self._data,
+                    self._occasion_origin or self._data, self._record_rows(df),
                 )  # fmt: skip
 
         self._group_problems(add, df, columns, varying)
@@ -1630,7 +1637,7 @@ class Problem:
             before = len(out)
             U.row_problems(
                 df, self._unit if self._unit in columns else None, add, self._data,
-                self._censor_marked(df),
+                self._censor_marked(df), records=self._record_rows(df),
             )  # fmt: skip
             unit = self._unit if self._unit in columns else None
             for d in self._doses:
