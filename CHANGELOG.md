@@ -5,6 +5,12 @@ versioning; `0.x` releases may change the API.
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-17
+Several experiments in one fit, variability between studies and sites (any depth, with
+`laplace`, `nuts` and `saem`), the numerical rank check before fitting, named predictions
+with their contraction from prior to fit, and priors on formulas. Fixes wrong results with
+occasions on tables whose measurements are not in `DV` (since 0.5.0). Needs TenQSP 0.9.6.
+
 ### Added
 - **Several experiments in one fit.** An `experiment NAME` line (`p.experiment("name")` in
   Python) starts an experiment with its own data, units, doses, links and error models; what
