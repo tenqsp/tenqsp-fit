@@ -81,7 +81,7 @@ near zero  kept above 0 by a smooth floor at 1e-6 (the solver's atol): f in conc
 |---|---|
 | `$INPUT`, `$DATA` | `data "file.csv"`; columns with other names are mapped: `data "f.csv" with ID=Subject, TIME=Time` ([the data](data.md)) |
 | `ID` | `unit ID` |
-| `TIME`, `DV`, `AMT`, `EVID`, `MDV`, `CMT`, `DVID`, `RATE`, `II`, `ADDL` | read as in NONMEM; also a `DUR` column for an infusion's duration |
+| `TIME`, `DV`, `AMT`, `EVID`, `MDV`, `CMT`, `DVID`, `RATE`, `II`, `ADDL`, `SS` | read as in NONMEM, also doses at steady state (`SS` 1 or 2), resets (`EVID` 3 and 4), and a rate or duration set by the model (`RATE` −1 or −2, with a `rate` or `duration` line); also a `DUR` column for an infusion's duration ([the data](data.md)) |
 | `IGNORE=`, `ACCEPT=` | `ignore DV where TIME == 0` |
 | doses into a compartment (`CMT`, `DEFDOSE`) | `doses CMT 1 into depot, 2 into centr`, or `doses into depot` for every dose row |
 | several observation types (`DVID`, `CMT` on observation rows) | one `observe` line each: `observe conc = DV where DVID == 1` |
@@ -95,6 +95,8 @@ near zero  kept above 0 by a smooth floor at 1e-6 (the solver's atol): f in conc
 | `OMEGA` (diagonal) | the spread: `sdlog` (\(\omega = \text{sdlog}\), OMEGA = sdlog²), or `cv` |
 | `$OMEGA BLOCK` | `correlate CL, V` (three or more names: every pair) |
 | `$OMEGA ... SAME` (one variance for several ETAs) | name the spread and estimate it once: `sdlog=w` in each, `estimate w = 0.3` |
+| a study or site level above the subject (`$LEVEL`) | `group STUDY` (or `group STUDY, SITE`, nested) and `sdlog_study=` in the distribution ([variability between studies and sites](estimates.md#variability-between-studies-and-sites)) |
+| one model, several data sets of different designs (an IV and an oral study, in vitro and in vivo) | one `experiment` section each, sharing what is declared before them ([several experiments](experiments.md)) |
 | `OCC` and an ETA per occasion with `$OMEGA BLOCK(1) SAME` (IOV) | `occasion OCC` and `estimate CL ~ lognormal(median=..., sdlog=..., sdlog_occasion=...)` ([variability between occasions](estimates.md#variability-between-occasions)) |
 | `FIX` | `fix(0.3)` inside a distribution or error model, or `fix V = 32` |
 | `$SIGMA`, `EPS` | `error conc ~ additive(a)`, `proportional(b)`, `combined(a, b)`, `power(b, k)`: the SD itself, not a variance (`combined1(a, b)`, SD = a + b·f, is Monolix's default) |
@@ -104,9 +106,11 @@ near zero  kept above 0 by a smooth floor at 1e-6 (the solver's atol): f in conc
 | an exponential error on log-transformed data (`Y = LOG(F) + EPS(1)`) | a column of the logs, `observe log(conc) = LNDV`, and `error log(conc) ~ additive(sd)` |
 | `$EST METHOD=COND INTER` | `method laplace` |
 | `$EST METHOD=NUTS` (or `BAYES`) | `method nuts` |
+| `$PRIOR` (NWPRI, TNPRI) | `prior CL ~ lognormal(...)`, also on a formula of the estimates (`prior CL/V ~ ...`) ([priors](estimates.md#priors)); after `nuts`, `result.prior_sensitivity()` says how much each answer depends on them |
+| a derived quantity with its CI (`$TABLE`, then bootstrap) | a `predict` line, `predict auc24 = ...`: the named prediction with its interval ([named predictions](results.md#named-predictions)) |
 | `$COV` | always run: standard errors with every fit (see below) |
 | `$COV PRINT=E`, the correlation matrix | `result.corr`; its eigenvalues are in the passport |
-| a covariance step that fails, or a skewed interval | `result.profile("CL")`: a profile likelihood interval ([results](results.md#profile-likelihood)) |
+| a covariance step that fails, or a skewed interval | `result.profile("CL")`: a profile likelihood interval ([results](determined.md#profile-likelihood)) |
 | NPDE (`$TABLE NPDE`) | `result.npde()`; `result.tables(npde=...)` adds its columns to `sdtab` |
 | CWRES | not yet: IWRES in `sdtab` and the goodness-of-fit plots, NPDE, and the VPC |
 | `$EST METHOD=SAEM` | `method saem` |
@@ -116,6 +120,8 @@ near zero  kept above 0 by a smooth floor at 1e-6 (the solver's atol): f in conc
 | `$TABLE` (sdtab, patab) | `result.tables()`: `sdtab` and `patab` ([results](results.md)) |
 | EBEs, `ETA` in tables | `result.individual()`: each unit's scores `z(CL)` (= ETA / its SD) and values |
 | PsN's `sse`, bootstrap | not yet |
+| PopED, PFIM (optimal design) | `result.compare_designs({...})` with `tf.design(...)`: expected RSEs by FO, as PopED and PFIM ([comparing designs](determined.md#comparing-designs)) |
+| PsN's `cdd`, case deletion | `result.loo(held_out="ID")`: leave-one-out by subject, with exact refits where the approximation fails ([cross-validation](checking.md#cross-validation-and-predictive-checks)) |
 
 ## What differs
 
@@ -162,12 +168,4 @@ whether the solver's tolerance was tight enough.
 **Tolerances.** The ODE solver's relative tolerance is `options rtol=1e-6` (the default);
 NONMEM's `TOL=6` is the same. The doctor checks whether a tighter one changes the fit.
 
-## Data rows not read yet
-
-| Rows | Instead |
-|---|---|
-| `EVID` 3 or 4 (a reset) | split the unit at the reset into two units (a new ID for each period) |
-| `SS` (steady-state dose) | give the dosing history (`ADDL`, `II`) before the first measurement |
-| `RATE` −1 or −2 (rate or duration set by the model) | give `RATE` or `DUR` in the data |
-
-tenqsp-fit says so when it reads such rows, naming the rows. See [not yet](../not-yet.md).
+What is not done yet is listed in [not yet](../not-yet.md).

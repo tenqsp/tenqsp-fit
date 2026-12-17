@@ -52,9 +52,20 @@ print(result)          # estimates, standard errors, and what the doctor found
 - **Results** as pharmacometricians expect them: a parameter table with standard errors,
   individual estimates, goodness-of-fit plots, visual predictive checks, NPDE, profile
   likelihoods, NONMEM-style tables, predictions for new regimens, and a results folder.
-- **Model checking**: residual patterns in every diagnosis, leave-one-out cross-validation
-  by subject, occasion or study (PSIS-LOO, with exact refits where it does not hold),
-  LOO-PIT, and posterior predictive checks with statistics of your choice.
+- **Model checking**: VPCs (prediction-corrected, stratified, with the fraction below the
+  limit), NPDE, residual patterns in every diagnosis, leave-one-out cross-validation by
+  subject, occasion or study (PSIS-LOO, with exact refits where it does not hold), LOO-PIT,
+  and posterior predictive checks with statistics of your choice
+  ([checking the model](guide/checking.md)).
+- **What the data determine, and what would**: a rank check before fitting, profile
+  likelihoods, the expected consequences of fixing a quantity, a prior or one more sampling
+  time, candidate designs compared by their expected standard errors, and, after `nuts`, how
+  much each answer depends on the priors ([what the data determine](guide/determined.md)).
+  For PDE models, a [grid audit](guide/grid.md) says whether the grid is fine enough for the
+  data.
+- **Several experiments in one fit** (in vitro and in vivo, IV and oral), variability between
+  studies and sites, priors on formulas of the estimates, and named predictions such as an AUC
+  or a time to a threshold, with their intervals.
 
 ## Where to start
 
@@ -64,4 +75,5 @@ print(result)          # estimates, standard errors, and what the doctor found
 - [Quickstart: a QSP model with a structured population](start/quickstart-qsp.md), bacteria,
   phage and infected cells by infection age, and what the data cannot determine
 
-tenqsp-fit is in early development; its first release is 0.1.
+tenqsp-fit is under active development; what is not done yet is listed in
+[not yet](not-yet.md).

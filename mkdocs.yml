@@ -65,6 +65,9 @@ nav:
       - Several experiments in one fit: guide/experiments.md
       - While a fit runs: guide/running.md
       - Results: guide/results.md
+      - Checking the model: guide/checking.md
+      - What the data determine: guide/determined.md
+      - "PDE models: the grid audit": guide/grid.md
       - The doctor and the passport: guide/doctor.md
       - In Python: guide/python.md
       - For NONMEM users: guide/nonmem.md

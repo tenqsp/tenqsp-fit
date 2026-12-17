@@ -50,6 +50,15 @@ versioning; `0.x` releases may change the API.
   - the rank check's directions;
   - the prior-to-posterior contraction of the quantities and named predictions.
 
+### Documentation
+- Two new guide pages: *checking the model* (VPC, NPDE, residual patterns, cross-validation and
+  predictive checks, from the results and doctor pages) and *what the data determine* (ridges,
+  the rank check, profiles, remedies, candidate designs, the identifiability panels). The grid
+  audit has its own page.
+- The home page and the NONMEM page list what was added since 0.6.0. The NONMEM page no
+  longer lists steady-state doses, resets and rates set by the model as unread: they are read
+  since 0.6.0.
+
 ## [0.8.0] — 2026-12-17
 Several experiments in one fit, variability between studies and sites (any depth, with
 `laplace`, `nuts` and `saem`), the numerical rank check before fitting, named predictions

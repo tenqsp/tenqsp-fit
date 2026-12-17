@@ -11,7 +11,7 @@ each measurement measures. This page goes through those lines.
 | `unit ID` | the column naming the experimental unit (subject, animal, flask, well) |
 | `occasion OCC` | the column of the occasion within a unit, for variability between occasions |
 | `group STUDY, SITE` | the columns of the groups the units belong to, outer to inner, for variability between studies and sites ([estimates](estimates.md#variability-between-studies-and-sites)) |
-| `held out ID` | what cross-validation and predictive checks hold out: `observation`, the unit (the default), the occasion, or a column of whole units such as a study, or `experiment` ([results](results.md#cross-validation-and-predictive-checks)) |
+| `held out ID` | what cross-validation and predictive checks hold out: `observation`, the unit (the default), the occasion, or a column of whole units such as a study, or `experiment` ([results](checking.md#cross-validation-and-predictive-checks)) |
 | `experiment iv` | the start of an experiment with its own table, units and errors: the data lines then go in each experiment ([several experiments](experiments.md)) |
 | `interpolate next` | how a covariate that changes within a unit is read between its records (`next`, the default; `previous`; `linear`) |
 | `doses ...` | where the doses go |

@@ -13,6 +13,7 @@ something else.
 | a written likelihood (`likelihood` lines) with parameters that vary between units | an error model; a written likelihood works with [`optimize`](methods/optimize.md), and with [`nuts`](methods/nuts.md) when no parameter varies between units |
 | a profile likelihood after `nuts` | not needed: the posterior gives each quantity's interval |
 | rebuilding TenQSP's derivative function when a run needs more room than its record has, and retrying | such a run counts as a failed run (the doctor counts them, with their causes); start values nearer the estimates help |
+| choosing the method from the evidence (a recommendation after a first fit), variational inference, sequential Monte Carlo | choose the method yourself; the doctor's findings say when a fit by `optimize` or `laplace` is not enough |
 | centring and scaling each quantity to order one before optimizing or sampling | quantities are estimated on the log or logit scale; `nuts` adapts its step to the curvature at the start |
 
 ## The population model
@@ -41,7 +42,7 @@ something else.
 | a variability-corrected VPC (PsN's `-varcorr`) | the prediction-corrected VPC (`result.vpc(corrected=True)`) |
 | a VPC of a link with a written likelihood | — |
 | ArviZ data after `optimize` and `laplace` | `result.table()`, `result.cov`, `result.corr`; `result.to_arviz()` after `nuts` |
-| expected standard errors of designs beyond FO (FOCE-type information), with occasions, experiments or groups, or with censoring | [`compare_designs`](guide/doctor.md#comparing-designs) by FO without them; or simulate the design and fit the simulated data |
+| expected standard errors of designs beyond FO (FOCE-type information), with occasions, experiments or groups, or with censoring | [`compare_designs`](guide/determined.md#comparing-designs) by FO without them; or simulate the design and fit the simulated data |
 | confidence bounds of whole curves after `optimize` and `laplace` | `result.predict()` gives intervals from the estimates' normal approximation, labelled approximate (after `nuts`, posterior intervals); for one number from a curve, [named predictions](guide/results.md#named-predictions) with `bounds="profile"` |
 | the sandwich covariance for `optimize` (one set of parameters) | standard errors from the Hessian; `options se=sandwich` works with `laplace` and `saem` |
 | `result.loo()`, `result.ppc()` and `options se=sandwich` with group levels | the VPC, NPDE and the exact −2LL; standard errors from the Hessian |

@@ -189,7 +189,7 @@ nd.plot()
 The normalised prediction distribution errors (NPDE) compare each measurement with the
 simulations of its own design, with no time bins. Under the model they are standard normal.
 Here the mean and variance are right (`nd.tests`), but the tails are heavier than normal, and
-the plot against TIME puts them in the first hours: the misfit is in the absorption phase. See [Results](../guide/results.md#normalised-prediction-distribution-errors-npde).
+the plot against TIME puts them in the first hours: the misfit is in the absorption phase. See [Results](../guide/checking.md#normalised-prediction-distribution-errors-npde).
 
 ## A profile likelihood
 
@@ -207,7 +207,7 @@ prof.plot()
 ke is held at values on each side of its estimate and everything else refitted; the
 interval is where −2LL stays within the cut-off. Beyond the walk the profile scans out to a
 hundredth and a hundred times the estimate, in case the data allow a second, separate range
-of values (see [profiles](../guide/results.md#profile-likelihood)). Here the scan finds a
+of values (see [profiles](../guide/determined.md#profile-likelihood)). Here the scan finds a
 second dip near ke = 1.5: the flip-flop fit of a one-compartment model with absorption, where
 ke takes the value of ka and ka the value of ke. It lies about 75 above the minimum, far
 outside the cut-off, so the interval is one piece and agrees with the one from the standard
