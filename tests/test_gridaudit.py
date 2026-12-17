@@ -49,8 +49,8 @@ def test_a_coarse_grid_is_flagged(data):
     r = _fit(4, data)
     a = r.grid_audit(draws=4)
     assert a.cells == {"z": 4} and a.refined == {"z": 8}
-    ((link, worst, _),) = a.links
-    assert link == "Cm" and worst > 0.2
+    ((link, worst, _, at_estimates),) = a.links
+    assert link == "Cm" and worst > 0.2 and worst >= at_estimates > 0
     assert a.flagged and "too coarse" in repr(a)
     assert r._grid_audit is a
 
@@ -90,3 +90,21 @@ def test_a_model_without_axes_and_a_builder(data, tmp_path):
     assert asked == [{"z": 12}]
     with pytest.raises(TypeError, match="function of the cell counts"):
         p.refine(3)
+
+
+def test_estimates_that_stand_on_a_grid_flagged():
+    """Predictions flagged, the refitted estimates not moving: the report says both."""
+    from tenqsp_fit.gridaudit import GridAudit
+
+    a = GridAudit(
+        {"a": 100},
+        {"a": 200},
+        21,
+        links=[("y", 2.0, "draw 7, measurement 10", 0.1)],
+        m2ll=(-34.54, -34.88),
+        moves=[("g", 0.98, 0.9811, 0.002), ("k", 1.0, 1.0, 0.09)],
+    )
+    text = repr(a)
+    assert "too coarse: y: predictions move by up to 2 residual SD" in text
+    assert "at the estimates 0.1" in text
+    assert "the refitted estimates move by at most 0.09 SE: the estimates stand" in text

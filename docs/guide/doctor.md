@@ -141,6 +141,10 @@ give, as expected RSEs from the Fisher information at the estimates:
   determines them, the ridge is structural for this design: more samples of the same output
   will not help, and the design must change what it measures or how it doses.
 
+The RSEs shown are those of the ridge's quantities. For a ridge of one quantity, they are
+every quantity's, because fixing it or giving it a prior changes what the data say about the
+others.
+
 For the model y = a·b²·e^(−kt), where only a·b² is determined:
 
 ```text
@@ -228,8 +232,9 @@ intervals do not show it. `result.grid_audit()` checks the grid: it solves the m
 grid twice as fine in every continuous axis (`factor=`), at the estimates and at 20 draws from
 what the fit knows (`draws=`). It reports:
 
-- **The predictions:** per output, the largest change at a measurement, in residual SDs.
-  0.2 or more means the grid is too coarse for these data.
+- **The predictions:** per output, the largest change at a measurement, in residual SDs,
+  over the estimates and the draws, and at the estimates alone. Over 0.2 means the grid is too
+  coarse for these data.
 - **Named predictions** (`predict` lines): the largest relative change, over `tolerance=`
   (1 %).
 - **−2LL** at the estimates on both grids: a change over 0.2 is flagged.
@@ -237,7 +242,8 @@ what the fit knows (`draws=`). It reports:
   estimates it implies (one Newton step with the fit's curvature), in standard errors. 0.2
   or more is flagged.
 - With `refit=True`: the estimates refitted on the finer grid, and how far each moved in
-  standard errors. One or more is flagged.
+  standard errors. One or more is flagged. When the grid is flagged on the other counts but no
+  estimate moves by one SE, the report adds that the estimates stand.
 - TenQSP's accuracy notes for the grid (`m.diagnostics()`).
 
 The audit runs only when asked: a finer grid can cost minutes per solve.
@@ -251,7 +257,7 @@ times (SD 0.01), fitted on 4 cells and on 40:
 
 ```text
 grid audit: z 4 -> 8 cells; at the estimates and 4 draws
-Cm: largest change 4.7 residual SD (draw 4, measurement 1)  <- too coarse
+Cm: largest change 4.7 residual SD (draw 4, measurement 1); at the estimates 3.3  <- too coarse
 -2LL at the estimates: -49.9121 (working), 2.32838 (refined), change +52.2  <- over 0.2
 gradient at the estimates: its change would move an estimate by up to 15 SE (one Newton step)  <- 0.2 or more
 refitted De: 6593.8 -> 6168.8 (-2.5 SE)
@@ -260,7 +266,7 @@ refitted Cm.additive: 0.0037791 -> 0.0036976 (-0.075 SE)
 the working grid is too coarse: Cm: predictions move by up to 4.7 residual SD (draw 4, measurement 1); -2LL changes by +52.2; the gradient's change would move an estimate by 15 SE; De moves by -2.5 SE when refitted
 
 grid audit: z 40 -> 80 cells; at the estimates and 4 draws
-Cm: largest change 0.052 residual SD (draw 4, measurement 1)
+Cm: largest change 0.052 residual SD (draw 4, measurement 1); at the estimates 0.036
 -2LL at the estimates: -50.1909 (working), -50.1844 (refined), change +0.00655
 gradient at the estimates: its change would move an estimate by up to 0.028 SE (one Newton step)
 refitted De: 6028.4 -> 6024 (-0.028 SE)
@@ -546,11 +552,14 @@ it as `passport.md` and `passport.json`. Its sections:
 |---|---|
 | The run | method, optimizer, status, −2LL, options, the SHA-256 of the problem text, the data file with its SHA-256, column map and rows (measured, linked, doses, left out by `ignore`), the SHA-256 of the data as read, versions, platform, time, what the smooth floor keeps above 0 |
 | Likelihood contract | for each observed output: its sampling unit, the dependence it assumes, its likelihood (error model, scale, censoring, smooth floor; exact or not) and its effective sample size; and how the method computes the whole likelihood (see below) |
-| Each quantity | estimate, SE, 95 % interval, whether it is determined (`yes`, `weakly`, `not (ridge)`), its profile's shape when one was computed, the [rank check](#before-fitting-the-rank-check)'s verdict (`determined`, `not determined (rank check)`, `sloppy (rank check)`, `-` for a quantity it does not check, or `not checked`), its prior |
+| Each quantity | estimate, SE, 95 % interval, whether it is determined (`yes`, `weakly`, `not (ridge)`), its profile's shape when one was computed, the [rank check](#before-fitting-the-rank-check)'s verdict (`determined`, `not determined (rank check)`, `sloppy (rank check)`, `-` for a quantity it does not check, or `not checked`), its prior; after `nuts`, its posterior SD over its prior's and its prior sensitivity |
 | Ridges and determined combinations | the ridges, the condition number, the eigenvalues of the correlation matrix of the estimates, and the rank check (run after the fit, or on the problem before it) |
-| The doctor's findings | the findings above, other than the numerical ones |
-| Numerical checks | the tolerance and gradient checks, failed runs with their causes, starts redrawn |
 | Prior sensitivity | after `nuts`: how much each quantity depends on the priors and on the data ([power scaling](../methods/nuts.md#how-much-the-answer-depends-on-the-priors)) |
+| The doctor's findings | the findings above, other than the numerical ones |
+| Remedies and their consequences | for each ridge, the expected RSEs after fixing each quantity or a prior on it; with `result.remedies()` run, also after one more sampling time ([remedies](#remedies-and-their-consequences)) |
+| Model checking | a line for each check computed (the VPC: how many data percentiles fall outside the simulated intervals; NPDE: the global test; residual patterns; LOO: what was held out, elpd, high Pareto k; PPC), and how to compute the others |
+| Grid audit | for a model with continuous axes: the [grid audit](#the-grid-audit-pde-models) if run, else the cells and how to run it |
+| Numerical checks | the tolerance and gradient checks, failed runs with their causes, starts redrawn |
 | Named predictions | each `result.predict(..., name=...)` |
 | Prior predictions | each `tf.prior_predictive(problem, times=..., name=...)` made before the fit (only when there are any) |
 | TenQSP's reports | the model's `validate()`, `diagnostics()` of a run at the estimates with how well the ledger closed, and `explain()` with its list of numerical safeguards |
@@ -558,6 +567,29 @@ it as `passport.md` and `passport.json`. Its sections:
 A profile's shape is `closed` (past the cut-off on both sides), or for a side that is not:
 `flat` (−2LL rose by less than 1) or `not reached` (rising, but the profile stopped short:
 profile further). A set in pieces says how many, and a better fit found is added.
+
+The passport runs nothing expensive: the checks that need simulations or refits (the VPC,
+NPDE, LOO, the grid audit, the sampling-time remedy) appear once they are computed on the
+result.
+
+### The identifiability panels
+
+`result.plot_diagnostics(panels="identifiability")` draws, in one figure, what the data
+determine. The figure uses only what is already computed; a panel without its input says how
+to compute it.
+
+- **The profiles computed** (`result.profile(name)`): −2LL above its minimum against the value
+  held, with the cut-off.
+- **The eigenvalue spectrum** the doctor reads: the curvature of −2LL at the estimates on the
+  estimation scales (after `nuts`, the posterior precision), as the doctor's curvature ratio,
+  with the 10⁻³ line below which it calls a ridge. A direction that is flat to round-off is
+  marked "flat"; one that curves down marks a fit not at a minimum.
+- **The rank check's directions** (`result.identifiability()`): each direction's loadings.
+- **Prior to posterior** (after `nuts`): each quantity's posterior SD over its prior's, and
+  each named prediction's 95 % interval width over its prior's, on a log scale (1: the data
+  add nothing).
+
+`panels="fit"`, the default, is the goodness of fit, the VPC and the path of the fit.
 
 ### The likelihood contract
 

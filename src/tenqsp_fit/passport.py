@@ -161,8 +161,18 @@ def passport(result) -> Passport:
     sections.append(("Likelihood contract", lc.lines()))
     data["likelihood"] = lc.to_dict()
 
+    # prior sensitivity (nuts): the one computed, else computed here (no model run)
+    sens, sens_error = None, None
+    if result.method == "nuts":
+        sens = getattr(result, "_sensitivity", None)
+        if sens is None:
+            try:
+                sens = result.prior_sensitivity()
+            except Exception as e:  # noqa: BLE001 - the passport reports, never fails
+                sens_error = str(e)
+
     # 2. each quantity
-    q = _quantities(result, doctor)
+    q = _quantities(result, doctor, sens)
     sections.append(("Each quantity", q))
     data["quantities"] = q.to_dict(orient="records")
 
@@ -192,15 +202,10 @@ def passport(result) -> Passport:
     sections.append(("Ridges and determined combinations", lines))
     data["ridges"] = [f.evidence for f in ridge]
 
-    # 3b. prior sensitivity (nuts): the one computed, else the quantities' (no model run)
+    # 3b. prior sensitivity (nuts)
     if result.method == "nuts":
-        sens = getattr(result, "_sensitivity", None)
-        if sens is None:
-            try:
-                sens = result.prior_sensitivity()
-            except Exception as e:  # noqa: BLE001 - the passport reports, never fails
-                sens = None
-                sections.append(("Prior sensitivity", [f"not computed: {e}"]))
+        if sens_error is not None:
+            sections.append(("Prior sensitivity", [f"not computed: {sens_error}"]))
         if sens is not None:
             sections.append(("Prior sensitivity", [sens.__repr__().splitlines()[0]]
                              + sens.lines()))  # fmt: skip
@@ -210,6 +215,28 @@ def passport(result) -> Passport:
     main = [f for f in doctor.findings if f.check not in _NUMERICAL + ("determination",)]
     sections.append(("The doctor's findings", _finding_lines(main) or ["none"]))
     data["findings"] = [vars(f) for f in doctor.findings]
+
+    # 4b. remedies with their consequences
+    lines, data["remedies"] = _remedy_lines(result, doctor)
+    sections.append(("Remedies and their consequences", lines))
+
+    # 4c. model checking
+    lines, data["model checking"] = _checking_lines(result)
+    sections.append(("Model checking", lines))
+
+    # 4d. the grid audit (models with continuous axes)
+    from .gridaudit import continuous_axes
+
+    if continuous_axes(p.model):
+        audit = getattr(result, "_grid_audit", None)
+        if audit is None:
+            cells = ", ".join(f"{a} {n} cells" for a, n in continuous_axes(p.model).items())
+            lines = [f"not run: {cells}; result.grid_audit() solves the model on a finer grid "
+                     "and says whether this one is fine enough for the data"]  # fmt: skip
+        else:
+            lines = audit.lines()
+            data["grid audit"] = audit.to_dict()
+        sections.append(("Grid audit", lines))
 
     # 5. numerical checks
     num = [f for f in doctor.findings if f.check in _NUMERICAL]
@@ -268,7 +295,101 @@ def _finding_lines(findings) -> list[str]:
     return out
 
 
-def _quantities(result, doctor) -> pd.DataFrame:
+def _remedy_lines(result, doctor) -> tuple[list[str], list]:
+    """Per ridge: what fixing each quantity or a prior on it gives (the doctor's, from the
+    fit's curvature), and one more sampling time (``result.remedies()``, if run)."""
+    ridges = [f for f in doctor.findings if f.check == "ridge"]
+    if not ridges:
+        return ["no ridge: nothing to remedy"], []
+    done = getattr(result, "_remedies", None)
+    if done is not None and done.ridges:
+        return ([repr(done).splitlines()[0]] + [f"{', '.join(w)}: {s}" for w, ls in done.ridges
+                                                for s in ls],
+                [{"quantities": w, "remedies": ls} for w, ls in done.ridges])  # fmt: skip
+    out, data = [], []
+    for f in ridges:
+        who = f.evidence.get("quantities", [])
+        then = f.evidence.get("remedies") or []
+        out += [f"{', '.join(who)}: {s}" for s in then] or [f"{', '.join(who)}: not computed"]
+        data.append({"quantities": who, "remedies": list(then)})
+    out.append("expected RSEs from the fit's curvature; one more sampling time: not computed "
+               "(result.remedies())")  # fmt: skip
+    return out, data
+
+
+def _checking_lines(result) -> tuple[list[str], dict]:
+    """The model checks already computed, one summary each; the others named."""
+    out, data = [], {}
+    vp = getattr(result, "_vpc", None)
+    if vp is not None:
+        t = vp.table
+        obs = [c for c in t.columns if c.startswith("obs p")]
+        n_out = n_all = 0
+        for c in obs:
+            tag = c[len("obs ") :]
+            lo, hi = t.get(f"sim {tag} lo"), t.get(f"sim {tag} hi")
+            if lo is None or hi is None:
+                continue
+            ok = t[c].notna() & lo.notna() & hi.notna()
+            n_all += int(ok.sum())
+            n_out += int(((t[c] < lo) | (t[c] > hi))[ok].sum())
+        what = repr(vp).strip("<>").split(":")[0]
+        out.append(f"{what}: {n_out} of {n_all} data percentiles outside the simulated "
+                   f"intervals ({vp.n} simulations)")  # fmt: skip
+        data["vpc"] = {"kind": what, "outside": n_out, "of": n_all, "simulations": vp.n}
+    else:
+        out.append("VPC: not computed (result.vpc(), or result.vpc(corrected=True))")
+    nd = getattr(result, "_npde", None)
+    if nd is not None:
+        g = nd.tests[nd.tests.test == "global"]
+        ps = ", ".join(f"{r.link} {r.p:.3g}" for r in g.itertuples())
+        out.append(f"NPDE: global test p {ps} ({len(nd.table)} measurements, {nd.n} "
+                   "simulations)")  # fmt: skip
+        data["npde"] = {str(r.link): float(r.p) for r in g.itertuples()}
+    else:
+        out.append("NPDE: not computed (result.npde())")
+    pt = getattr(result, "_patterns", None)
+    if pt is not None:
+        n = int(pt.table.pattern.sum()) if len(pt.table) else 0
+        out.append(f"residual patterns ({pt.residual}): {len(pt.checked)} factors, "
+                   f"{len(pt.table)} groups tested, {n} pattern{'s' * (n != 1)}")  # fmt: skip
+        out += [f"  {f}" for f in pt.findings]
+        data["patterns"] = {"patterns": n, "findings": [str(f) for f in pt.findings]}
+    else:
+        out.append("residual patterns: not computed (result.patterns())")
+    lo = getattr(result, "_loo", None)
+    if lo is not None:
+        bad = len(lo.bad)
+        out.append(f"LOO: held out {lo.held} ({len(lo.table)} groups), elpd {lo.elpd:.1f} "
+                   f"(SE {lo.se:.1f}), p_loo {lo.p_loo:.1f}; Pareto k > 0.7 for {bad}")  # fmt: skip
+        data["loo"] = {"held out": lo.held, "elpd": lo.elpd, "se": lo.se, "p_loo": lo.p_loo,
+                       "high k": bad}  # fmt: skip
+    else:
+        out.append("LOO: not computed (result.loo())")
+    pp = getattr(result, "_ppc", None)
+    if pp is not None:
+        worst = pp.table.sort_values("p").head(3)
+        ps = ", ".join(f"{r.statistic} {r.p:.2g}" for r in worst.itertuples())
+        out.append(f"PPC: held out {pp.held}, {pp.n} replicates; smallest p: {ps}")
+        data["ppc"] = {"held out": pp.held, "p": {str(r.statistic): float(r.p)
+                                                  for r in pp.table.itertuples()}}  # fmt: skip
+    return out, data
+
+
+def _sensitivity_cell(sens, name: str) -> str:
+    if sens is None:
+        return ""
+    t = sens.table[sens.table["name"] == name]
+    if not len(t):
+        return "-"
+    r = t.iloc[0]
+    text = f"prior {r.prior:.3f}, likelihood {r.likelihood:.3f}"
+    if r.diagnosis:
+        text += f": {r.diagnosis}"
+    return text
+
+
+def _quantities(result, doctor, sens=None) -> pd.DataFrame:
     t = result.table()
     names = list(result.names)
     ridge = {n for f in doctor.findings if f.check == "ridge"
@@ -299,6 +420,7 @@ def _quantities(result, doctor) -> pd.DataFrame:
         if nuts:
             c = contraction.get(n)
             row["posterior SD / prior SD"] = float(c) if c is not None else float("nan")
+            row["prior sensitivity"] = _sensitivity_cell(sens, n)
         rows.append(row)
     return pd.DataFrame(rows)
 

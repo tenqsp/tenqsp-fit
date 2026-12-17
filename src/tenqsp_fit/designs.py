@@ -393,24 +393,25 @@ def _fmt(v: float) -> str:
 
 
 def fix_and_prior(info, names, sc, x, who, prior_sd: float = PRIOR_SD) -> list[str]:
-    """What fixing each quantity of a ridge, or giving it a prior, does to the others'
-    expected RSE, from the information ``info`` (estimation scales)."""
+    """What fixing each quantity of a ridge, or giving it a prior, does to the expected RSE of
+    the ridge's quantities (of every quantity, for a ridge of one), from the information
+    ``info`` (estimation scales)."""
     idx = {n: k for k, n in enumerate(names)}
+    shown = list(who) if len(who) > 1 else list(names)  # one quantity: what it does to all
     lines = []
     for q in who:
         k = idx[q]
         keep = [j for j in range(len(names)) if j != k]
         r = _rse_of(info[np.ix_(keep, keep)], [sc[j] for j in keep], np.asarray(x)[keep])
-        others = [names[j] for j in keep if names[j] in who]
         rk = dict(zip([names[j] for j in keep], r, strict=True))
-        txt = ", ".join(f"{o} {_fmt(rk[o])}" for o in others) or "nothing else in the ridge"
+        txt = ", ".join(f"{o} {_fmt(rk[o])}" for o in shown if o != q)
         lines.append(f"fix {q}: {txt} (the value fixed carries its own error into them)")
         J = info.copy()
         J[k, k] += 1.0 / prior_sd**2
         r = dict(zip(names, _rse_of(J, sc, x), strict=True))
         unit = "sdlog" if sc[k][0] in ("log", "above", "below") else "SD on its scale"
         lines.append(f"a prior on {q} ({unit} {prior_sd:g}): "
-                     + ", ".join(f"{o} {_fmt(r[o])}" for o in who))  # fmt: skip
+                     + ", ".join(f"{o} {_fmt(r[o])}" for o in shown))  # fmt: skip
     return lines
 
 
@@ -456,7 +457,8 @@ def remedies(result, *, prior_sd: float = PRIOR_SD, grid: int = GRID) -> Remedie
     for f in ridges:
         who = [n for n in f.evidence.get("quantities", []) if n in names]
         lines = fix_and_prior(base, names, sc, x, who, prior_sd)
-        pos = [names.index(n) for n in who]
+        shown = list(who) if len(who) > 1 else list(names)  # as fix_and_prior shows them
+        pos = [names.index(n) for n in shown]
         best, best_t = math.inf, None
         for t in cands:
             F = np.asarray(run(jnp.asarray(info.masks(per, g, add=t))), float)
@@ -472,6 +474,6 @@ def remedies(result, *, prior_sd: float = PRIOR_SD, grid: int = GRID) -> Remedie
             F = np.asarray(run(jnp.asarray(info.masks(per, g, add=best_t))), float)
             r = dict(zip(names, _rse_of(F, sc, x), strict=True))
             lines.append(f"one more sampling time at {best_t:.3g} (every unit, every output): "
-                         + ", ".join(f"{o} {_fmt(r[o])}" for o in who))  # fmt: skip
+                         + ", ".join(f"{o} {_fmt(r[o])}" for o in shown))  # fmt: skip
         out.append((who, lines))
     return Remedies(out, at)

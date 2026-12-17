@@ -142,6 +142,6 @@ def test_mistakes_are_named():
 def test_the_passport_lists_them():
     fitted = tf.fit(_problem())
     fitted.predict(summaries=["cmax"], n=20)
-    lines = fitted.passport().sections[6][1]
+    lines = dict(fitted.passport().sections)["Named predictions"]
     assert any(line.startswith("cmax = max(C)") for line in lines)
     assert any(line.startswith("predict auc24") and "not computed" in line for line in lines)

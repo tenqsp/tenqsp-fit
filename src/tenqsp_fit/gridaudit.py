@@ -9,7 +9,8 @@ model again on a grid ``factor`` times finer in every continuous axis, at the es
 normal approximation otherwise), and reports:
 
 - **the predictions:** per link, the largest change at a measurement over the residual SD
-  there; above 0.2 the grid is too coarse for the data;
+  there, over the estimates and the draws (and at the estimates alone); above 0.2 the grid is
+  too coarse for the data;
 - **named predictions** (the problem's ``predict`` lines): the largest relative change, above
   ``tolerance``;
 - **-2LL** at the estimates on each grid, a change above 0.2 (0.1 in log-density) flagged,
@@ -18,7 +19,8 @@ normal approximation otherwise), and reports:
   0.2 or more flagged): a relative change of a gradient that is near 0 at the estimates says
   little, the move it implies says what it does to the answer;
 - with ``refit=True``, the estimates refitted on the refined grid, each one's move in
-  standard errors (one or more is flagged);
+  standard errors (one or more is flagged); when other checks flag the grid but no estimate
+  moves by one SE, the report says the estimates stand;
 - TenQSP's accuracy notes for the working grid (``m.diagnostics()``).
 
 The refined model is the working one written out (``m.to_text()``) and read back with more
@@ -77,7 +79,7 @@ class GridAudit:
     cells: dict
     refined: dict
     points: int
-    links: list = field(default_factory=list)  # (link, max change / SD, where)
+    links: list = field(default_factory=list)  # (link, max change / SD, where, at estimates)
     summaries: list = field(default_factory=list)  # (name, max relative change)
     m2ll: tuple = ()  # (working, refined)
     gradient: float | None = None
@@ -88,7 +90,7 @@ class GridAudit:
     @property
     def flagged(self) -> list[str]:
         out = [f"{k}: predictions move by up to {v:.2g} residual SD ({w})"
-               for k, v, w in self.links if v > PRED_LIMIT]  # fmt: skip
+               for k, v, w, _ in self.links if v > PRED_LIMIT]  # fmt: skip
         out += [f"{k}: moves by up to {v:.2%}" for k, v in self.summaries if v > self.tolerance]
         if self.m2ll and abs(self.m2ll[1] - self.m2ll[0]) > M2LL_LIMIT:
             out.append(f"-2LL changes by {self.m2ll[1] - self.m2ll[0]:+.3g}")
@@ -101,9 +103,9 @@ class GridAudit:
     def lines(self) -> list[str]:
         grid = ", ".join(f"{a} {self.cells[a]} -> {self.refined[a]} cells" for a in self.cells)
         out = [f"grid audit: {grid}; at the estimates and {self.points - 1} draws"]
-        for k, v, w in self.links:
-            out.append(f"{k}: largest change {v:.2g} residual SD ({w})"
-                       + ("  <- too coarse" if v > PRED_LIMIT else ""))  # fmt: skip
+        for k, v, w, e in self.links:
+            out.append(f"{k}: largest change {v:.2g} residual SD ({w}); at the estimates "
+                       f"{e:.2g}" + ("  <- too coarse" if v > PRED_LIMIT else ""))  # fmt: skip
         for k, v in self.summaries:
             out.append(f"{k}: largest relative change {v:.2%}"
                        + ("  <- over the tolerance" if v > self.tolerance else ""))  # fmt: skip
@@ -120,7 +122,13 @@ class GridAudit:
             out.append(f"refitted {n}: {a:.5g} -> {b:.5g} ({m:+.2g} SE)")
         verdict = ("the working grid is fine for these data" if not self.flagged
                    else "the working grid is too coarse: " + "; ".join(self.flagged))  # fmt: skip
-        return out + [verdict] + [f"TenQSP: {s}" for s in self.notes]
+        out.append(verdict)
+        if self.flagged and self.moves and all(abs(m) < SE_LIMIT for *_, m in self.moves):
+            worst = max(abs(m) for *_, m in self.moves)
+            out.append(f"the refitted estimates move by at most {worst:.2g} SE: the estimates "
+                       "stand; predictions away from them, or the -2LL, need the finer "
+                       "grid")  # fmt: skip
+        return out + [f"TenQSP: {s}" for s in self.notes]
 
     def to_dict(self) -> dict:
         return {"cells": dict(self.cells), "refined": dict(self.refined), "points": self.points,
@@ -173,6 +181,7 @@ def grid_audit(result, *, factor: int = 2, draws: int = 20, tolerance: float = 0
     audit = GridAudit(cells, finer, len(X), tolerance=tolerance)
 
     worst: dict = {}
+    at_est: dict = {}
     for i, x in enumerate(X):
         a, b = _preds_and_sd(obj0, x, Z), _preds_and_sd(obj2, x, Z)
         for k in a:
@@ -181,6 +190,8 @@ def grid_audit(result, *, factor: int = 2, draws: int = 20, tolerance: float = 0
             v = float(np.nanmax(d)) if d.size else 0.0
             if not math.isfinite(v):
                 v = math.inf
+            if i == 0:
+                at_est[k] = v
             if v > worst.get(k, (-1.0, ""))[0]:
                 u, j = np.unravel_index(int(np.nanargmax(d)), d.shape)
                 units = getattr(obj0, "_cond", obj0).units
@@ -188,7 +199,7 @@ def grid_audit(result, *, factor: int = 2, draws: int = 20, tolerance: float = 0
                     f"measurement {j + 1}"
                 )
                 worst[k] = (v, ("the estimates" if i == 0 else f"draw {i}") + ", " + where)
-    audit.links = [(k, v, w) for k, (v, w) in worst.items()]
+    audit.links = [(k, v, w, at_est.get(k, math.nan)) for k, (v, w) in worst.items()]
 
     own = getattr(problem, "_summaries", [])
     if own:

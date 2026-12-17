@@ -35,6 +35,20 @@ versioning; `0.x` releases may change the API.
 
   A model read from text is rebuilt with more cells; one built in Python can supply a
   builder with `problem.refine(...)`.
+- **The full passport.** New sections:
+  - *Remedies and their consequences:* for each ridge, the expected RSEs after fixing a
+    quantity or a prior on it, and after one more sampling time once `result.remedies()` has
+    run;
+  - *Model checking:* one line for each check computed (VPC, NPDE, residual patterns, LOO,
+    PPC), and how to compute the others;
+  - *Grid audit:* for PDE models.
+
+  After `nuts`, each quantity's row adds its prior sensitivity.
+- **Identifiability panels.** `result.plot_diagnostics(panels="identifiability")` draws:
+  - the profiles computed;
+  - the doctor's eigenvalue spectrum;
+  - the rank check's directions;
+  - the prior-to-posterior contraction of the quantities and named predictions.
 
 ## [0.8.0] — 2026-12-17
 Several experiments in one fit, variability between studies and sites (any depth, with

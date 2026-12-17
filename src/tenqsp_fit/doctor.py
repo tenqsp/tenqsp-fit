@@ -336,18 +336,20 @@ def _determination(result) -> list[Finding]:
             if len(group) < len(who)
             else "measure what informs them, write priors, or fix them and say so."
         )
+        consequences = []
         try:  # what fixing each, or a prior on it, would give (from the fit's curvature)
             from .designs import fix_and_prior
 
             xs = np.asarray(result.x, float)[[list(result.names).index(n) for n in names]]
             then = fix_and_prior(0.5 * H, names, sc, xs, who)
+            consequences = then
             remedy += (" Expected RSEs: " + "; ".join(then)
                        + ". One more sampling time: result.remedies().")  # fmt: skip
         except Exception:  # noqa: BLE001 - the finding stands without them
             pass
         out.append(Finding(
             "ridge", "problem", f"{text} (curvature ratio {ratio:.1e}).", remedy,
-            {"ratio": ratio, "quantities": who,
+            {"ratio": ratio, "quantities": who, "remedies": consequences,
              "directions": [dict(zip(names, map(float, v), strict=True)) for _, v, _ in group]},
         ))  # fmt: skip
     C = np.asarray(getattr(result, "cov_u", np.nan), float)

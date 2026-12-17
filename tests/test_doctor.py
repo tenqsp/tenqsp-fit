@@ -157,7 +157,8 @@ def test_passport(pk_fit, tmp_path):
     titles = [t for t, _ in pp.sections]
     assert titles == ["The run", "Likelihood contract", "Each quantity",
                       "Ridges and determined combinations", "The doctor's findings",
-                      "Numerical checks", "Named predictions", "TenQSP's reports"]  # fmt: skip
+                      "Remedies and their consequences", "Model checking", "Numerical checks",
+                      "Named predictions", "TenQSP's reports"]  # fmt: skip
     q = pp.to_dict()["quantities"]
     # ka's set has a second piece at ke's value: in oral one-compartment PK, swapping ka and
     # ke gives the same curve

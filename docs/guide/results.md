@@ -225,6 +225,7 @@ matplotlib.
 | `result.plot_trace()` | the path of the fit: −2LL and each quantity against the step, one line per start, the best dark; a quantity whose path spans more than a factor 10 is on a log axis |
 | `result.plot_waterfall()` | each start's final −2LL above the best, sorted: a flat step at the bottom shows how many starts reached the best fit, a staircase shows several optima (an example is in the [QSP quickstart](../start/quickstart-qsp.md)) |
 | `result.plot_diagnostics()` | goodness of fit, the VPC and the path of the fit in one figure |
+| `result.plot_diagnostics(panels="identifiability")` | the profiles, the eigenvalue spectrum, the rank check's directions and the prior-to-posterior contraction ([identifiability panels](doctor.md#the-identifiability-panels)) |
 
 ```python
 result.plot_individual(units=[1, 2, 3, 4])
