@@ -16,6 +16,15 @@ versioning; `0.x` releases may change the API.
     edge of its prior.
   - `summaries=True` checks the named predictions too.
   - The passport shows the check.
+- **Candidate designs.** `result.compare_designs({...})`, or `tf.compare_designs(problem,
+  {...})` before a fit, compares the expected RSE of every quantity under candidate designs.
+  - A design is built with `tf.design(times=, units=, regimen=, covariates=)`.
+  - The RSEs come from the Fisher information: for parameters that vary between units, by the
+    FO approximation, as PopED and PFIM do.
+  - Two summary rows: the smallest eigenvalue ratio and the D-efficiency.
+- **Remedies with their consequences.** A ridge finding now gives the expected RSEs after
+  fixing each quantity in it, or after a prior on it. `result.remedies()` adds the one more
+  sampling time that helps most, or says the ridge is structural for the design.
 
 ## [0.8.0] — 2026-12-17
 Several experiments in one fit, variability between studies and sites (any depth, with

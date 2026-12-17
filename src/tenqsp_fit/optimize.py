@@ -935,6 +935,32 @@ class Result:
                        seed=seed, experiment=experiment, summaries=summaries,
                        bounds=bounds)  # fmt: skip
 
+    def compare_designs(self, designs: dict):
+        """Candidate designs compared by the expected Fisher information at the estimates:
+        ``{name: tf.design(...)}`` (None: the data's own); see ``tenqsp_fit.designs``."""
+        from .designs import compare_designs
+
+        return compare_designs(self, designs)
+
+    def grid_audit(self, *, factor: int = 2, draws: int = 20, tolerance: float = 0.01,
+                   refit: bool = False, seed: int = 0):  # fmt: skip
+        """For a model with continuous axes (a PDE): the model solved again on a grid
+        ``factor`` times finer, at the estimates and ``draws`` draws; see
+        ``tenqsp_fit.gridaudit``. Kept for the passport."""
+        from .gridaudit import grid_audit
+
+        out = grid_audit(self, factor=factor, draws=draws, tolerance=tolerance, refit=refit,
+                         seed=seed)  # fmt: skip
+        self._grid_audit = out
+        return out
+
+    def remedies(self, *, prior_sd: float = 0.5, grid: int = 50):
+        """For each ridge the doctor finds: what fixing a quantity, a prior on it, or one more
+        sampling time would do to the expected standard errors (``tenqsp_fit.designs``)."""
+        from .designs import remedies
+
+        return remedies(self, prior_sd=prior_sd, grid=grid)
+
     def prior_sensitivity(self, **kw):
         """For ``method nuts``: how much each quantity depends on the priors and on the
         likelihood (``tenqsp_fit.sensitivity``)."""

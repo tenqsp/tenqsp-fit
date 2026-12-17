@@ -61,7 +61,9 @@ with more starts.
 
 What to do: measure what tells the quantities apart (another output, another design), write a
 prior on one of them from other knowledge (see [estimates and distributions](estimates.md)), or
-fix one and say so.
+fix one and say so. The finding gives the expected RSEs after each of these, from the fit's
+own curvature, and `result.remedies()` adds the one more sampling time that would help most
+([below](#remedies-and-their-consequences)).
 
 When the curvature is not positive in any direction, the fit did not reach a minimum
 (**problem**, "not at a minimum"). When the standard errors could not be computed at all, the
@@ -124,6 +126,99 @@ every fit. `tf.identifiability(problem, points=5, seed=0, times=200)`; after a f
 `result.identifiability()` checks the estimates as well. The result has `rank`, `q`, `names`,
 `directions` and `weak` (each with its quantities and loadings), `ratios`, `points`,
 `status(name)` and `to_dict()`, and the passport shows it.
+
+### Remedies and their consequences
+
+`result.remedies()` takes each ridge the doctor found and works out what each remedy would
+give, as expected RSEs from the Fisher information at the estimates:
+
+- **Fix a quantity.** The others' RSEs once it is fixed. They do not include the error of the
+  value fixed, which is carried into them.
+- **A prior on a quantity**, with SD 0.5 on its estimation scale (`prior_sd=`): the RSEs of
+  the ridge's quantities. For a log-scale quantity, that is sdlog 0.5.
+- **One more sampling time** for every unit and output: the one, of 50 up to the last
+  measurement (`grid=`), that most lowers the largest RSE in the ridge. If no single added time
+  determines them, the ridge is structural for this design: more samples of the same output
+  will not help, and the design must change what it measures or how it doses.
+
+For the model y = a·b²·e^(−kt), where only a·b² is determined:
+
+```text
+remedies for the ridges, with their expected consequences (Fisher information at the estimates):
+  a, b:
+    fix a: b 0.695 % (the value fixed carries its own error into them)
+    a prior on a (sdlog 0.5): a 50 %, b 25 %
+    fix b: a 1.39 % (the value fixed carries its own error into them)
+    a prior on b (sdlog 0.5): a 100 %, b 50 %
+    one more sampling time (every unit) does not determine them: the ridge is structural for this design; change what is measured or dosed.
+```
+
+A prior on a with sdlog 0.5 leaves b at 25 %, because log b = (log a·b² − log a)/2.
+
+### Comparing designs
+
+`result.compare_designs({...})` (or `tf.compare_designs(problem, {...})` before a fit, at the
+starting values) gives the expected RSE of every quantity under each candidate design. A
+design is built with `tf.design(...)`:
+
+- `times`: the sampling times, for every output, or a dict by output;
+- `units`: how many units;
+- `regimen`: a TenQSP regimen for every unit;
+- `covariates`: one value per covariate for every unit.
+
+What a design does not give is the data's. `None` stands for the data's own design.
+
+```python
+rich = [0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 24]
+print(result.compare_designs({
+    "current": None,
+    "sparse": tf.design(times=[0.5, 2, 8, 24]),
+    "rich": tf.design(times=rich),
+    "rich, 24 units": tf.design(times=rich, units=24),
+}))
+```
+
+```text
+expected standard errors by design (Fisher information at the estimates; FO approximation of the population likelihood)
+  current: the data's design
+  sparse: measured at 0.5, 2, 8, 24
+  rich: measured at 0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 24
+  rich, 24 units: measured at 0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 24; 24 units
+RSE % (a correlation: its SE); inf: not determined
+                             current  sparse  rich  rich, 24 units
+  ka.median                     8.35    12.5  8.31            5.88
+  ka.sdlog                      22.2    24.2  22.2            15.7
+  CL.median                     5.87    6.91  5.99            4.24
+  CL.sdlog                      22.4    25.5  22.3            15.8
+  ke                            4.89    6.77  4.96            3.51
+  conc.additive                  6.8    14.4  7.22             5.1
+  smallest eigenvalue ratio    0.247   0.172 0.229           0.229
+  D-efficiency                     1   0.562  0.98            1.96
+```
+
+How to read it:
+
+- **The two extra rows.** The *smallest eigenvalue ratio* is that of the information in
+  correlation form; near 0 means a ridge. The *D-efficiency* is the information's
+  determinant against the first design's, per quantity: 2 means as good as twice the units.
+- **How the information is computed:**
+    - *One set of parameters:* the measurements are normal around the predictions, with the
+      error model's SD.
+    - *Parameters that vary between units:* each unit's measurements are taken as normal
+      around the typical unit's curve, with the variability between units added through the
+      curve's derivatives. This is the first-order (FO) approximation PopED and PFIM use.
+- **With `units=`**, the data's units are taken as a sample of the population, and their
+  information is scaled to that many units.
+- **Not covered:**
+    - Censoring: every measurement counts as observed.
+    - Problems with occasions, experiments or groups.
+- **FO can be too optimistic** for a quantity that varies a lot between units and enters the
+  model nonlinearly. In this example, refitting 100 studies simulated from the fit gave an RSE
+  of 22 % for `ka.median` (the fit's own SE gives 20 %), against FO's 8 %. The other quantities
+  agreed within a few points.
+
+  Use the comparison to rank designs. Before trusting one number, check it by simulation, or
+  against the fit's own SEs for the data's design.
 
 ### Weakly determined quantities
 

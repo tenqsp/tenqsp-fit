@@ -41,7 +41,7 @@ something else.
 | a variability-corrected VPC (PsN's `-varcorr`) | the prediction-corrected VPC (`result.vpc(corrected=True)`) |
 | a VPC of a link with a written likelihood | — |
 | ArviZ data after `optimize` and `laplace` | `result.table()`, `result.cov`, `result.corr`; `result.to_arviz()` after `nuts` |
-| the expected standard errors of a planned design, and comparing designs | simulate the design (`result.predict`, or TenQSP) and fit the simulated data |
+| expected standard errors of designs beyond FO (FOCE-type information), with occasions, experiments or groups, or with censoring | [`compare_designs`](guide/doctor.md#comparing-designs) by FO without them; or simulate the design and fit the simulated data |
 | confidence bounds of whole curves after `optimize` and `laplace` | `result.predict()` gives intervals from the estimates' normal approximation, labelled approximate (after `nuts`, posterior intervals); for one number from a curve, [named predictions](guide/results.md#named-predictions) with `bounds="profile"` |
 | the sandwich covariance for `optimize` (one set of parameters) | standard errors from the Hessian; `options se=sandwich` works with `laplace` and `saem` |
 | `result.loo()`, `result.ppc()` and `options se=sandwich` with group levels | the VPC, NPDE and the exact −2LL; standard errors from the Hessian |
