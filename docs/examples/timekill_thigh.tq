@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 Yonsei University Health System
+# SPDX-License-Identifier: Apache-2.0
+#
+# Tutorial 8: one antibiotic, two experiments. In vitro: static concentrations in broth,
+# bacteria counted over 24 h. In vivo: a mouse thigh infection, the drug given
+# subcutaneously, counts in the thigh at the end of each dosing study. The killing is the
+# same Emax function of the free concentration in both; the growth, the capacity and the
+# assay are each experiment's own.
+model timekill_thigh
+param Emax = 4, EC50 = 1.5, hill = 1.5          # killing (shared)
+param g = 1.2, K = 1e9                          # growth (each experiment's own)
+param CL = 0.5, V = 0.5, ka = 2.0, C = 0        # drug: a static C in vitro, PK in vivo
+param use_pk = 0                                # 1 in vivo: the drug comes from the PK
+
+conc = use_pk*centr/V + (1 - use_pk)*C
+kill = Emax*conc^hill/(EC50^hill + conc^hill)
+
+d_t(depot) = -ka*depot
+d_t(centr) = ka*depot - CL/V*centr
+d_t(B) = g*B*(1 - B/K) - kill*B
+
+depot(0) = 0
+centr(0) = 0
+B(0) = 1e6
+
+observable cfu = B
+observable drug = centr/V
+
+fit timekill_thigh
+estimate Emax = 4
+estimate EC50 = 1.5
+estimate hill = 1.5
+method optimize
+options starts=4 seed=1 rtol=1e-8
+
+experiment broth
+data "timekill_broth.csv"
+unit WELL
+C = CONC
+observe log10(cfu) = DV
+censor log10(cfu) where BLQ == 1 below 2
+error log10(cfu) ~ additive(0.2)
+estimate g = 1.2
+estimate K = 1e9
+
+experiment thigh
+data "timekill_thigh.csv"
+unit MOUSE
+doses DOSE at t=0 into depot
+fix use_pk = 1
+observe log10(cfu) = DV where DVID == "cfu"
+observe drug = DV where DVID == "drug"
+censor log10(cfu) where BLQ == 1 below 2
+error log10(cfu) ~ additive(0.3)
+error drug ~ proportional(0.15)
+estimate g = 0.7
+estimate K = 1e8
+estimate CL = 0.5
+estimate V = 0.5
+estimate ka = 2.0

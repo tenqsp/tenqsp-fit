@@ -110,7 +110,7 @@ near zero  kept above 0 by a smooth floor at 1e-6 (the solver's atol): f in conc
 | a derived quantity with its CI (`$TABLE`, then bootstrap) | a `predict` line, `predict auc24 = ...`: the named prediction with its interval ([named predictions](results.md#named-predictions)) |
 | `$COV` | always run: standard errors with every fit (see below) |
 | `$COV PRINT=E`, the correlation matrix | `result.corr`; its eigenvalues are in the passport |
-| a covariance step that fails, or a skewed interval | `result.profile("CL")`: a profile likelihood interval ([results](determined.md#profile-likelihood)) |
+| a covariance step that fails, or a skewed interval | `result.profile("CL")`: a profile likelihood interval ([profile likelihood](determined.md#profile-likelihood)) |
 | NPDE (`$TABLE NPDE`) | `result.npde()`; `result.tables(npde=...)` adds its columns to `sdtab` |
 | CWRES | not yet: IWRES in `sdtab` and the goodness-of-fit plots, NPDE, and the VPC |
 | `$EST METHOD=SAEM` | `method saem` |

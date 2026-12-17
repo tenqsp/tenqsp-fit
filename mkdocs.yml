@@ -79,6 +79,8 @@ nav:
       - 4 Myelosuppression: tutorials/04_myelosuppression.ipynb
       - 5 Warfarin: tutorials/05_warfarin.ipynb
       - 6 A drug and its metabolite: tutorials/06_parent_metabolite.ipynb
+      - 7 Is the model right?: tutorials/07_model_checking.ipynb
+      - 8 Two experiments, one model: tutorials/08_several_experiments.ipynb
   - Methods:
       - optimize: methods/optimize.md
       - laplace: methods/laplace.md
