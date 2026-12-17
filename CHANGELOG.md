@@ -25,6 +25,16 @@ versioning; `0.x` releases may change the API.
 - **Remedies with their consequences.** A ridge finding now gives the expected RSEs after
   fixing each quantity in it, or after a prior on it. `result.remedies()` adds the one more
   sampling time that helps most, or says the ridge is structural for the design.
+- **The grid audit for PDE models.** `result.grid_audit()` solves the model again on a grid
+  twice as fine, at the estimates and at 20 draws. It reports:
+  - the largest change in the predictions, in residual SDs (0.2 or more: too coarse);
+  - the changes in the named predictions and in −2LL;
+  - the move of the estimates that the gradient's change implies, as one Newton step in
+    standard errors;
+  - with `refit=True`, how far each refitted estimate moves.
+
+  A model read from text is rebuilt with more cells; one built in Python can supply a
+  builder with `problem.refine(...)`.
 
 ## [0.8.0] — 2026-12-17
 Several experiments in one fit, variability between studies and sites (any depth, with

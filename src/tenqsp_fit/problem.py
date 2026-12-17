@@ -1204,6 +1204,15 @@ class Problem:
             raise ValueError(f"prior {name}: given twice.")
         self._factors.append(_Factor(Factor(name, expr.strip(), dist, named)))
 
+    def refine(self, builder) -> None:
+        """For the grid audit (``result.grid_audit()``) of a model built in Python: a function
+        taking a dict of cell counts by axis and returning the model on that grid. A model read
+        from text needs none: it is read again with more cells."""
+        if not callable(builder):
+            raise TypeError("refine: give a function of the cell counts, e.g. "
+                            "p.refine(lambda cells: build(cells)).")  # fmt: skip
+        self._refine = builder
+
     def method(self, name: str, **options) -> None:
         """How to fit: ``"optimize"`` (one set of parameters), ``"laplace"`` (parameters that
         vary between units; FOCE-I), ``"saem"`` (the same by SAEM, -2LL by importance

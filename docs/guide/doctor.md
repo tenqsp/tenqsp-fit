@@ -220,6 +220,60 @@ How to read it:
   Use the comparison to rank designs. Before trusting one number, check it by simulation, or
   against the fit's own SEs for the data's design.
 
+### The grid audit (PDE models)
+
+A field on an axis is solved on cells. A grid that is too coarse gives slightly wrong
+predictions, and the fit absorbs the error into the estimates, as it would a wrong model. Their
+intervals do not show it. `result.grid_audit()` checks the grid: it solves the model again on a
+grid twice as fine in every continuous axis (`factor=`), at the estimates and at 20 draws from
+what the fit knows (`draws=`). It reports:
+
+- **The predictions:** per output, the largest change at a measurement, in residual SDs.
+  0.2 or more means the grid is too coarse for these data.
+- **Named predictions** (`predict` lines): the largest relative change, over `tolerance=`
+  (1 %).
+- **−2LL** at the estimates on both grids: a change over 0.2 is flagged.
+- **The gradient** (one set of parameters): its change at the estimates, as the move of the
+  estimates it implies (one Newton step with the fit's curvature), in standard errors. 0.2
+  or more is flagged.
+- With `refit=True`: the estimates refitted on the finer grid, and how far each moved in
+  standard errors. One or more is flagged.
+- TenQSP's accuracy notes for the grid (`m.diagnostics()`).
+
+The audit runs only when asked: a finer grid can cost minutes per solve.
+
+The finer model is the model written out and read again with more cells. A model built in
+Python that cannot be written out needs a builder, `problem.refine(lambda cells: build(cells))`,
+taking a dict of cell counts by axis.
+
+A drug diffusing into a 200 µm slab and broken down there, its mean concentration measured six
+times (SD 0.01), fitted on 4 cells and on 40:
+
+```text
+grid audit: z 4 -> 8 cells; at the estimates and 4 draws
+Cm: largest change 4.7 residual SD (draw 4, measurement 1)  <- too coarse
+-2LL at the estimates: -49.9121 (working), 2.32838 (refined), change +52.2  <- over 0.2
+gradient at the estimates: its change would move an estimate by up to 15 SE (one Newton step)  <- 0.2 or more
+refitted De: 6593.8 -> 6168.8 (-2.5 SE)
+refitted kr: 0.61245 -> 0.60275 (-0.52 SE)
+refitted Cm.additive: 0.0037791 -> 0.0036976 (-0.075 SE)
+the working grid is too coarse: Cm: predictions move by up to 4.7 residual SD (draw 4, measurement 1); -2LL changes by +52.2; the gradient's change would move an estimate by 15 SE; De moves by -2.5 SE when refitted
+
+grid audit: z 40 -> 80 cells; at the estimates and 4 draws
+Cm: largest change 0.052 residual SD (draw 4, measurement 1)
+-2LL at the estimates: -50.1909 (working), -50.1844 (refined), change +0.00655
+gradient at the estimates: its change would move an estimate by up to 0.028 SE (one Newton step)
+refitted De: 6028.4 -> 6024 (-0.028 SE)
+refitted kr: 0.59948 -> 0.59937 (-0.0056 SE)
+refitted Cm.additive: 0.0036923 -> 0.0036923 (+2.2e-06 SE)
+the working grid is fine for these data
+```
+
+On 4 cells the diffusion coefficient is 2.5 SE off, with an interval that does not say so. On
+40 the Newton step predicts the refit's move (0.028 SE) exactly. With an SD of 0.002, the same
+40 cells move the predictions by 0.26 residual SD and are flagged. How fine a grid must be
+depends on how precise the data are.
+
 ### Weakly determined quantities
 
 A **warning** for each quantity, outside a ridge, whose 95 % interval
