@@ -48,7 +48,7 @@ def test_remedies_and_model_checking_in_the_passport(ridge, tmp_path):
     assert d["model checking"]["vpc"]["simulations"] == 30
     assert d["remedies"][0]["quantities"] == ["a", "b"]
     pp.save(tmp_path / "p.json")
-    json.loads((tmp_path / "p.json").read_text())
+    json.loads((tmp_path / "p.json").read_text(encoding="utf-8"))
 
 
 def test_a_ridge_of_one_quantity_shows_the_others(tmp_path):
