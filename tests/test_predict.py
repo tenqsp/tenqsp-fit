@@ -8,6 +8,7 @@ import copy
 
 import matplotlib
 import numpy as np
+import pandas as pd
 import pytest
 import tenqsp as tq
 from test_laplace import lin_problem
@@ -238,3 +239,28 @@ def test_prior_prediction_mistakes_are_named(tmp_path):
     with pytest.raises(ValueError, match="n is a positive whole number"):
         tf.prior_predictive(p, times=T, n=0)
     assert not p.prior_predictions
+
+
+def test_predicting_for_one_experiment_wants_only_its_covariates():
+    """A prediction is for a unit of one experiment, so only that experiment's covariates
+    have to be given (here the other experiment's CONC is not asked for)."""
+    model = tq.Model.from_text("model cov\nparam a = 1, C = 0\nobservable y = a + C*t\n")
+    with_cov = pd.DataFrame({"TIME": [1.0, 2.0], "DV": [1.5, 2.0], "CONC": 0.5})
+    plain = pd.DataFrame({"TIME": [1.0, 2.0], "DV": [1.0, 1.1]})
+    p = tf.Problem(model, name="two")
+    p.estimate("a", 1.0)
+    p.method("optimize")
+    e1 = p.experiment("wells")
+    e1.data(with_cov)
+    e1.define("C", "CONC")
+    e1.observe("y", "DV")
+    e1.error("y", tf.additive(0.2))
+    e2 = p.experiment("flat")
+    e2.data(plain)
+    e2.observe("y", "DV")
+    e2.error("y", tf.additive(0.2))
+    r = tf.fit(p)
+    pr = r.predict(times=[1.0], outputs=["y"], experiment="flat")  # no covariates= needed
+    assert len(pr.table) == 1
+    with pytest.raises(ValueError, match="uses the covariate CONC"):
+        r.predict(times=[1.0], outputs=["y"], experiment="wells")

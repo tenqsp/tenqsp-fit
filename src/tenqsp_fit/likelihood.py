@@ -594,6 +594,30 @@ class Objective:
                 for i, sc in enumerate(scenarios)
             ]  # fmt: skip
 
+        # ---- experiments where some dose and others do not: TenQSP wants every scenario
+        # to say what it doses, so an undosed experiment gets an empty regimen. A scenario
+        # without one means "the model's own doses", which only differs when the model
+        # declares doses itself; then the undosed experiment must say so.
+        from tenqsp.simulate import MODEL_DOSES
+
+        if any(sc.regimen is not MODEL_DOSES for sc in scenarios):
+            plain = [sc for sc in scenarios if sc.regimen is MODEL_DOSES]
+            if plain and getattr(model, "_doses", ()):
+                who = sorted({str(u.experiment) for u, sc in zip(units, scenarios, strict=True)
+                              if sc.regimen is MODEL_DOSES})  # fmt: skip
+                raise ProblemError(
+                    [
+                        (
+                            f"the model doses itself, and experiment{'' if len(who) == 1 else 's'} "
+                            f"{', '.join(who)} give{'s' if len(who) == 1 else ''} no doses line while "
+                            f"others do: a fit cannot mix the model's own doses with the data's. Add a "
+                            f"doses line to every experiment, or take the model's doses out."
+                        )
+                    ]
+                )
+            scenarios = [sc if sc.regimen is not MODEL_DOSES
+                         else sc.replace(regimen=tq.Regimen()) for sc in scenarios]  # fmt: skip
+
         # ---- the batched simulation
         outputs = problem._outputs()
         sim_opts = {"rtol": float(opts.get("rtol", 1e-6))}

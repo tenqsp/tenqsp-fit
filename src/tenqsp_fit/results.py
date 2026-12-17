@@ -914,7 +914,8 @@ def prior_predictive(problem, *, n: int = 200, seed: int = 0, bins=None,
                                                 "problem", regimen=regimen, times=times,
                                                 outputs=outputs, n=n, seed=seed,
                                                 covariates=covariates,
-                                                between_units=between_units)  # fmt: skip
+                                                between_units=between_units,
+                                                experiment=experiment)  # fmt: skip
         pr = _run(problem, objective, xs, PRIOR, rng, regimen=regimen, times=times,
                   outputs=outputs, covariates=covariates, between_units=between_units,
                   name=name, who="prior_predictive", experiment=experiment)  # fmt: skip

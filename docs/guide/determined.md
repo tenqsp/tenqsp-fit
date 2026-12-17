@@ -94,7 +94,9 @@ How it works:
 
     Other weak directions are listed as **weak, but not confirmed as structural (sloppy)**. A
     Michaelis–Menten model far below Km is one: only Vmax/Km is well determined, but not
-    exactly.
+    exactly. A direction weak at some points only is listed as **weak at m of n points
+    only**: there a quantity has no effect (a drug effect, say, where the drawn potency is
+    far too low to act), which says where the values matter, not that the design fails.
 
 It is numerical evidence, not a proof: other doses or outputs may determine a direction this
 design leaves free, and a discrete symmetry (ka and ke swapping in an oral model) is not a
@@ -291,6 +293,10 @@ How to read it:
 - **The two extra rows.** The *smallest eigenvalue ratio* is that of the information in
   correlation form; near 0 means a ridge. The *D-efficiency* is the information's
   determinant against the first design's, per quantity: 2 means as good as twice the units.
+- **An output a design does not measure** gives its error model no information: its row
+  reads `-`, and the D-efficiency is taken over the quantities every design measures. The
+  other quantities' errors are not affected (a quantity with no information is uncoupled
+  from the rest).
 - **How the information is computed:**
     - *One set of parameters:* the measurements are normal around the predictions, with the
       error model's SD.

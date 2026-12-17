@@ -189,7 +189,7 @@ nd.plot()
 The normalised prediction distribution errors (NPDE) compare each measurement with the
 simulations of its own design, with no time bins. Under the model they are standard normal.
 Here the mean and variance are right (`nd.tests`), but the tails are heavier than normal, and
-the plot against TIME puts them in the first hours: the misfit is in the absorption phase. See [Results](../guide/checking.md#normalised-prediction-distribution-errors-npde).
+the plot against TIME puts them in the first hours: the misfit is in the absorption phase. See [checking the model](../guide/checking.md#normalised-prediction-distribution-errors-npde).
 
 ## A profile likelihood
 

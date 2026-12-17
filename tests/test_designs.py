@@ -170,3 +170,32 @@ def test_remedies_find_the_sampling_time_that_helps(tmp_path):
     assert rem.ridges
     last = rem.ridges[0][1][-1]
     assert last.startswith("one more sampling time at ") and "not determined" not in last
+
+
+def test_an_output_not_measured_leaves_the_others_errors():
+    """A design without one output gives that output's error model no information: it is
+    shown as not measured, and the other quantities' errors are still computed."""
+    import pandas as pd
+
+    model = tq.Model.from_text(
+        "model two\nparam A = 9, k = 0.3, m = 0.5\n"
+        "observable a = A*exp(-k*t)\nobservable b = A*m*exp(-k*t)\n"
+    )
+    t = [0.5, 1.0, 2.0, 4.0, 8.0]
+    rows = [(ti, "a", 9 * np.exp(-0.3 * ti)) for ti in t]
+    rows += [(ti, "b", 4.5 * np.exp(-0.3 * ti)) for ti in t]
+    data = pd.DataFrame(rows, columns=["TIME", "DVID", "DV"]).sort_values("TIME", kind="stable")
+    p = tf.Problem.from_text(
+        'fit two\nobserve a = DV where DVID == "a"\nobserve b = DV where DVID == "b"\n'
+        "estimate A = 9\nestimate k = 0.3\nestimate m = 0.5\n"
+        "error a ~ additive(0.2)\nerror b ~ additive(0.2)\nmethod optimize\n",
+        model=model,
+    )
+    p.data(data)
+    c = tf.compare_designs(p, {"both": None, "a only": tf.design(times={"a": t})})
+    tab = c.table
+    assert np.isnan(tab.loc["b.additive", "a only"])
+    for n in ("A", "k", "a.additive"):
+        assert np.isfinite(tab.loc[n, "a only"]), n
+    assert np.isinf(tab.loc["m", "a only"])  # only b informs m
+    assert "-: an output the design does not measure (D-efficiency without b.additive)" in repr(c)

@@ -1882,8 +1882,9 @@ class Problem:
         """How covariates that change within a unit are read: ``interpolate``, or next."""
         return self._interpolate or "next"
 
-    def _covariates(self) -> list[str]:
-        """Data columns the fit's formulas use."""
+    def _covariates(self, experiment=None) -> list[str]:
+        """Data columns the fit's formulas use (``experiment`` is for a problem with
+        experiments; here it is accepted and ignored)."""
         if self._data is None:
             return []
         columns = set(map(str, self._data.table.columns))
