@@ -1,0 +1,29 @@
+"model","quantity","estimate","m2ll"
+"one exponential, nlme","A",2.78045983675018,-54.5633073827404
+"one exponential, nlme","lrc",0.30193555593262,-54.5633073827404
+"one exponential, nlme","A.sd",0.4069272,-54.5633073827404
+"one exponential, nlme","lrc.sd",0.1267096,-54.5633073827404
+"one exponential, nlme","conc.additive",0.139069822617608,-54.5633073827404
+"biexponential, A1 lrc1 A2 vary, nlme","A1",2.82755525576561,-109.191033537032
+"biexponential, A1 lrc1 A2 vary, nlme","lrc1",0.773520961665178,-109.191033537032
+"biexponential, A1 lrc1 A2 vary, nlme","A2",0.461347718543165,-109.191033537032
+"biexponential, A1 lrc1 A2 vary, nlme","lrc2",-1.34434966935997,-109.191033537032
+"biexponential, A1 lrc1 A2 vary, nlme","A1.sd",0.5713941,-109.191033537032
+"biexponential, A1 lrc1 A2 vary, nlme","lrc1.sd",0.1580898,-109.191033537032
+"biexponential, A1 lrc1 A2 vary, nlme","A2.sd",0.1115789,-109.191033537032
+"biexponential, A1 lrc1 A2 vary, nlme","conc.additive",0.0814941980554499,-109.191033537032
+"biexponential, A1 A2 vary, nlme","A1",2.78113724032522,-111.491902414757
+"biexponential, A1 A2 vary, nlme","lrc1",0.938240978110711,-111.491902414757
+"biexponential, A1 A2 vary, nlme","A2",0.664342202736148,-111.491902414757
+"biexponential, A1 A2 vary, nlme","lrc2",-1.01911626321896,-111.491902414757
+"biexponential, A1 A2 vary, nlme","A1.sd",0.54042224,-111.491902414757
+"biexponential, A1 A2 vary, nlme","A2.sd",0.18727504,-111.491902414757
+"biexponential, A1 A2 vary, nlme","conc.additive",0.0829561690325733,-111.491902414757
+"biexponential, A1 A2 vary, exact","A1",2.77362264389522,-112.229502909581
+"biexponential, A1 A2 vary, exact","lrc1",1.03432965233099,-112.229502909581
+"biexponential, A1 A2 vary, exact","A2",0.786532084607798,-112.229502909581
+"biexponential, A1 A2 vary, exact","lrc2",-0.869342195891079,-112.229502909581
+"biexponential, A1 A2 vary, exact","A1.sd",0.577441466836063,-112.229502909581
+"biexponential, A1 A2 vary, exact","A2.sd",0.209129824850882,-112.229502909581
+"biexponential, A1 A2 vary, exact","conc.additive",0.0821037037765164,-112.229502909581
+"nlme's estimates, exact","m2ll",-111.491899816433,-111.491899816433

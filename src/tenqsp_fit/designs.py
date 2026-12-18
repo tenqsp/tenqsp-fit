@@ -25,7 +25,7 @@ measurement counts as observed).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import jax
 import jax.numpy as jnp
@@ -244,21 +244,37 @@ class _Info:
         run = self.runner(d.regimen, grid, d.covariates)
         return np.asarray(run(jnp.asarray(self.masks(per, grid))), float)
 
-    def errors(self, F: np.ndarray) -> tuple[np.ndarray, float]:
+    def unmeasured(self, d: Design) -> list[str]:
+        """The error-model quantities of the outputs design ``d`` does not measure."""
+        per = self._per_link(d)
+        out = []
+        for lk, t in zip(self.cond._links, per, strict=True):
+            if t is not None and not len(t):
+                out += [n for n in self.names if n.startswith(lk["lhs"] + ".")]
+        return out
+
+    def errors(self, F: np.ndarray, skip=()) -> tuple[np.ndarray, float]:
         """Standard errors of the quantities (delta method from the estimation scales) and
-        the smallest over the largest eigenvalue of F in correlation form."""
+        the smallest over the largest eigenvalue of F in correlation form, over the
+        quantities not in ``skip`` (the error models of outputs the design does not
+        measure: they get no information, and their rows are zero). A quantity with no
+        information is decoupled from the rest (F is positive semi-definite), so the
+        others' errors come from the rest of F; its own is inf."""
         from .optimize import to_x
 
         d = np.sqrt(np.clip(np.diag(F), 0, None))
-        ok = d > 0
+        use = np.array([n not in skip for n in self.names])
+        ok = (d > 0) & use
         ratio = 0.0
         se_u = np.full(len(F), np.inf)
         if ok.any():
-            C = F[np.ix_(ok, ok)] / np.outer(d[ok], d[ok])
-            ev = np.linalg.eigvalsh(C)
-            ratio = float(max(ev[0], 0.0) / ev[-1]) if ev[-1] > 0 else 0.0
-            if ratio > SINGULAR and ok.all():
-                se_u = np.sqrt(np.clip(np.diag(np.linalg.inv(F)), 0, None))
+            sub = F[np.ix_(ok, ok)]
+            ev = np.linalg.eigvalsh(sub / np.outer(d[ok], d[ok]))
+            r = float(max(ev[0], 0.0) / ev[-1]) if ev[-1] > 0 else 0.0
+            if r > SINGULAR:
+                se_u[ok] = np.sqrt(np.clip(np.diag(np.linalg.inv(sub)), 0, None))
+            ratio = r if ok.sum() == use.sum() else 0.0
+        se_u[~use] = np.nan
         jac = np.asarray(jax.jacfwd(lambda u: to_x(u, self.sc))(jnp.asarray(self.u)), float)
         dxdu = np.diag(jac) if jac.ndim == 2 else jac
         return np.abs(dxdu) * se_u, ratio
@@ -270,7 +286,13 @@ def _rse(names, x, se) -> list[float]:
         if n.startswith("corr("):
             out.append(float(s))  # an SE, not relative
         else:
-            out.append(float(s / abs(v) * 100) if v != 0 and math.isfinite(s) else math.inf)
+            out.append(
+                math.nan
+                if math.isnan(s)
+                else float(s / abs(v) * 100)
+                if v != 0 and math.isfinite(s)
+                else math.inf
+            )
     return out
 
 
@@ -283,6 +305,7 @@ class DesignComparison:
     designs: dict
     at: str
     population: bool
+    unmeasured: list = field(default_factory=list)
 
     def __repr__(self) -> str:
         how = ("FO approximation of the population likelihood" if self.population
@@ -290,9 +313,14 @@ class DesignComparison:
         head = [f"expected standard errors by design (Fisher information at {self.at}; {how})"]
         for k, d in self.designs.items():
             head.append(f"  {k}: {d.describe()}")
-        body = self.table.to_string(float_format=lambda v: f"{v:.3g}")
-        return "\n".join(head + ["RSE % (a correlation: its SE); inf: not determined"]
-                         + ["  " + s for s in body.splitlines()])  # fmt: skip
+        body = self.table.to_string(na_rep="-", float_format=lambda v: f"{v:.3g}")
+        key = "RSE % (a correlation: its SE); inf: not determined"
+        if self.unmeasured:
+            key += (
+                "; -: an output the design does not measure (D-efficiency without "
+                f"{', '.join(self.unmeasured)})"
+            )
+        return "\n".join(head + [key] + ["  " + s for s in body.splitlines()])  # fmt: skip
 
 
 def _setup(subject):
@@ -338,27 +366,31 @@ def compare_designs(subject, designs: dict) -> DesignComparison:
                         "'rich': tf.design(times=[...])}.")  # fmt: skip
     info = _Info(problem, obj, x, sc)
     n_data = len(cond.units)
-    cols, fims = {}, {}
+    cols, fims, skipped = {}, {}, set()
     D = {k: (v if v is not None else Design()) for k, v in designs.items()}
     for k, d in D.items():
         if not isinstance(d, Design):
             raise TypeError(f"compare_designs: '{k}' is not a design (tf.design(...)).")
         F = info.fim(d) * ((d.units or n_data) / n_data)
         fims[k] = F
-        se, ratio = info.errors(F)
+        skip = info.unmeasured(d)
+        skipped |= set(skip)
+        se, ratio = info.errors(F, skip)
         cols[k] = _rse(info.names, x, se) + [ratio]
     t = pd.DataFrame(cols, index=info.names + ["smallest eigenvalue ratio"])
     first = next(iter(fims.values()))
-    p = len(info.names)
+    # the D-efficiency over the quantities every design measures
+    keep = [i for i, n in enumerate(info.names) if n not in skipped]
+    p = len(keep)
 
     def logdet(F):
-        s, v = np.linalg.slogdet(F)
+        s, v = np.linalg.slogdet(F[np.ix_(keep, keep)])
         return v if s > 0 else -np.inf
 
     l0 = logdet(first)
     t.loc["D-efficiency"] = [float(np.exp((logdet(F) - l0) / p)) if np.isfinite(l0) else math.nan
                              for F in fims.values()]  # fmt: skip
-    return DesignComparison(t, D, at, bool(info.q))
+    return DesignComparison(t, D, at, bool(info.q), sorted(skipped, key=info.names.index))
 
 
 # ----------------------------------------------------------------------------- remedies

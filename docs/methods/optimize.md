@@ -162,7 +162,7 @@ Estimates, standard errors, RSE %, 95 % intervals, the doctor's findings
 
 - The standard errors and intervals rest on the curvature at the estimates; when the
   likelihood is far from quadratic (a quantity weakly determined, or near a bound), a
-  [profile likelihood](../guide/results.md#profile-likelihood) gives a better interval.
+  [profile likelihood](../guide/determined.md#profile-likelihood) gives a better interval.
 - One set of parameters: no parameters that vary between units (use [`laplace`](laplace.md)
   or [`nuts`](nuts.md)).
 

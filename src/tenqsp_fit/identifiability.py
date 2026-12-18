@@ -97,6 +97,8 @@ class Identifiability:
                 return "not determined by any data of this design: " + d.text
         for d in self.weak:
             if name in d.quantities:
+                if not d.tighter:
+                    return f"weak at {len(d.ratio)} of {len(self.points)} points only: " + d.text
                 return "weak, but not confirmed as structural (sloppy): " + d.text
         if name in self.names:
             return "determined"
@@ -118,8 +120,15 @@ class Identifiability:
                        f"step of {STEP:g} along it changes the outputs by at most "
                        f"{max(d.change):.1e}")  # fmt: skip
         for d in self.weak:
-            out.append(f"  weak, but not confirmed as structural (sloppy): "
-                       f"{d.text} (ratio {_range(d.ratio)})")  # fmt: skip
+            if d.tighter:
+                out.append(f"  weak, but not confirmed as structural (sloppy): "
+                           f"{d.text} (ratio {_range(d.ratio)})")  # fmt: skip
+            else:
+                m = len(d.ratio)
+                n = len(self.points)
+                out.append(f"  weak at {m} of {n} point{'' if n == 1 else 's'} "
+                           f"only, so not structural: there {d.text} (ratio "
+                           f"{_range(d.ratio)})")  # fmt: skip
         if self.directions:
             out.append("  This is numerical evidence of structural non-identifiability, not "
                        "a proof.")  # fmt: skip
@@ -366,11 +375,15 @@ def identifiability(problem, *, points: int = 5, seed: int = 0, times: int = 200
         for j in range(k, int(np.sum(r < thr))):
             v = Vt[-(j + 1)]
             text, who = _combination(v, checked, [sc[i] for i in idx])
-            if not any(set(who) == set(d.quantities) for d in weak + directions):
-                load = {checked[i]: float(v[i]) for i in range(len(v)) if abs(v[i]) >= 1e-3}
-                weak.append(Direction(text.replace(" (the fit does not change along it)", ""),
-                                      who, load, [float(r[-(j + 1)])], False, [], [],
-                                      []))  # fmt: skip
+            same = [d for d in weak + directions if set(who) == set(d.quantities)]
+            if same:
+                if not same[0].tighter:  # weak at some points: one more point
+                    same[0].ratio.append(float(r[-(j + 1)]))
+                continue
+            load = {checked[i]: float(v[i]) for i in range(len(v)) if abs(v[i]) >= 1e-3}
+            text = text.replace(" (the fit does not change along it)", "")
+            weak.append(Direction(text.replace("is not determined", "has no effect"), who,
+                                  load, [float(r[-(j + 1)])], False, [], [], []))  # fmt: skip
     pts = pd.DataFrame([np.asarray(_x_of(p["u"], sc))[idx] for p in at_points], columns=checked)
     regimens = len({repr(getattr(units[i].scenario, "regimen", None)) for i in sel})
     links = ", ".join(lk["lhs"] for lk, r in zip(cond._links, base.rows, strict=True) if len(r))

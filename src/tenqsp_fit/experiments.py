@@ -431,7 +431,13 @@ class Lowered(Problem):
             names |= set(v._outputs())
         return tuple(o for o in self._m.observables if o in names)
 
-    def _covariates(self):
+    def _covariates(self, experiment=None):
+        """The covariates of every experiment, or of one named experiment (a prediction is
+        for a unit of one experiment, so only its own covariates have to be given)."""
+        if experiment is not None:
+            if experiment not in self._views:
+                return []
+            return sorted(self._views[experiment]._covariates())
         out = set()
         for v in self._views.values():
             out |= set(v._covariates())

@@ -1114,7 +1114,9 @@ def minimize_bounded(
         return dict(u=u, f=f, steps=steps, converged=False, message="max iterations")
     # an end the optimizer could not take further (L-BFGS-B's line search finding no lower
     # value: -2LL is then flat to the solver's precision there)
-    return dict(u=u, f=f, steps=steps, converged=True, message=f"ended: {res.message}")
+    return dict(u=u, f=f, steps=steps, converged=True,
+                message="ended where the line search found no lower -2LL (flat to the solver's "
+                        "precision there); counted as converged")  # fmt: skip
 
 
 def run_bounded(
@@ -1292,7 +1294,9 @@ def fit_optimize(problem, obj, *, progress=None, with_se=True) -> Result:
                   names, x0, sc, U_start, run, final, redrawn, user_bounds(problem, names),
                   t_start, objective=obj, rank=rank,
                   with_priors=None if penalty is None else float(rank[best]),
-                  notes=[m for m in run.messages if m], value_and_gradient=vg,
+                  notes=[(f"start {j + 1}: {m}" if len(run.messages) > 1 else m)
+                         for j, m in enumerate(run.messages) if m],
+                  value_and_gradient=vg,
                   **cov)  # fmt: skip
 
 

@@ -7,6 +7,7 @@ experiment."""
 import numpy as np
 import pandas as pd
 import pytest
+import tenqsp as tq
 
 import tenqsp_fit as tf
 from tenqsp_fit.errors import FitTextError, ProblemError
@@ -273,3 +274,33 @@ def test_a_formula_reads_another_experiments_quantity(files):
     assert np.allclose(pa.loc[pa.EXPERIMENT == "second", "V"], est["r@second"] * est["Va@first"])
     with pytest.raises(ProblemError, match="'Vb@first' is not an estimated"):
         two(files, "estimate ka = 1, CL = 1, V = 10, s = 0.1", second="V = Vb@first").check()
+
+
+def test_one_experiment_doses_and_another_does_not():
+    """TenQSP wants every scenario to say what it doses; an experiment with no doses line
+    gets an empty regimen, so the two can be fitted together."""
+    model = tq.Model.from_text(
+        "model dosed\nparam CL = 1, V = 1, B = 2\n"
+        "d_t(centr) = -CL/V*centr\nobservable conc = centr/V + B\n"
+    )
+    one = pd.DataFrame({"TIME": [1.0, 2.0, 4.0], "DV": [3.0, 2.5, 2.1], "AMT": [0.0, 0.0, 0.0]})
+    dosed = pd.DataFrame({"TIME": [1.0, 2.0, 4.0], "DV": [5.0, 4.0, 2.8], "DOSE": 10.0})
+    p = tf.Problem(model, name="mixed")
+    p.estimate("CL", 1.0)
+    p.estimate("B", 2.0)
+    p.method("optimize")
+    flat = p.experiment("flat")
+    flat.data(one)
+    flat.observe("conc", "DV")
+    flat.error("conc", tf.additive(0.2))
+    iv = p.experiment("iv")
+    iv.data(dosed)
+    iv.doses(column="DOSE", at=0, into="centr")
+    iv.observe("conc", "DV")
+    iv.error("conc", tf.additive(0.2))
+    r = tf.fit(p)
+    assert np.isfinite(r.m2ll)
+    # the undosed experiment really gets no dose: its curve is flat at B
+    pred = r.predict(times=[1.0, 4.0], outputs=["conc"], experiment="flat")
+    v = pred.table["median"].to_numpy()
+    assert v[0] == pytest.approx(v[1], rel=1e-6)

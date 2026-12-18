@@ -120,7 +120,8 @@ def predict(result, *, regimen=None, times=None, outputs=None, covariates=None, 
     times, outputs, covariates = _arguments(problem, obj, "predict", "fit", regimen=regimen,
                                             times=times, outputs=outputs, n=n, seed=seed,
                                             covariates=covariates,
-                                            between_units=between_units)  # fmt: skip
+                                            between_units=between_units,
+                                            experiment=experiment)  # fmt: skip
     rng = np.random.default_rng(seed)
     X, kind = _fit_draws(result, n, rng)
     n = len(X)
@@ -160,7 +161,7 @@ def _fit_draws(result, n, rng):
 
 
 def _arguments(problem, obj, who, whose, *, regimen, times, outputs, n, seed, covariates,
-               between_units):  # fmt: skip
+               between_units, experiment=None):  # fmt: skip
     """The arguments checked (``who``: the function, for the messages; ``whose``: fit or
     problem): the times as an array, the outputs, the covariate values."""
     import tenqsp as tq
@@ -183,7 +184,7 @@ def _arguments(problem, obj, who, whose, *, regimen, times, outputs, n, seed, co
         if o not in known:
             raise ValueError(f"{who}: '{o}' is not an observable of the model.{nearest(o, known)}"
                              f" Observables: {', '.join(known)}.")  # fmt: skip
-    covariates = _covariates(problem, covariates, who=who, whose=whose)
+    covariates = _covariates(problem, covariates, who=who, whose=whose, experiment=experiment)
     if between_units and not getattr(obj, "q", 0):
         raise ValueError(f"{who}: between_units=True needs parameters that vary between units "
                          "(method laplace, or nuts on such a problem).")  # fmt: skip
@@ -300,11 +301,13 @@ def _curves(problem, obj, X, rng, *, regimen, times, outputs, covariates, betwee
     return curves, ran
 
 
-def _covariates(problem, given, *, who: str = "predict", whose: str = "fit") -> dict:
-    """The covariate values to predict for: one number for each covariate the fit uses."""
+def _covariates(problem, given, *, who: str = "predict", whose: str = "fit",
+                experiment=None) -> dict:  # fmt: skip
+    """The covariate values to predict for: one number for each covariate the fit uses (with
+    experiments, each the named ``experiment`` uses: a prediction is for a unit of one)."""
     from .errors import nearest
 
-    needed = list(problem._covariates())
+    needed = list(problem._covariates(experiment))
     if given is None:
         given = {}
     if not isinstance(given, dict):
