@@ -79,7 +79,7 @@ print(f"thigh: {cfu.MOUSE.nunique()} mice, {len(cfu)} counts, {int(cfu.BLQ.sum()
 # or `centr/V` from the drug's own compartments.
 
 # %%
-print(open("../examples/timekill_thigh.tq").read())
+print(open("../examples/timekill_thigh.tq", encoding="utf-8").read())
 
 # %% [markdown]
 # Everything before the first `experiment` line is shared: `Emax`, `EC50`, `hill` and the
@@ -103,7 +103,11 @@ print(problem.summary())
 
 # %%
 # the file's data lines name the CSVs next to it; this notebook runs one folder away
-text = open("../examples/timekill_thigh.tq").read().replace('data "', 'data "../examples/')
+text = (
+    open("../examples/timekill_thigh.tq", encoding="utf-8")
+    .read()
+    .replace('data "', 'data "../examples/')
+)
 head, rest = text.split("fit timekill_thigh")
 model = tq.Model.from_text(head)
 shared, broth_part, thigh_part = ("fit timekill_thigh" + rest).split("experiment ")
@@ -191,8 +195,10 @@ b = bad.table().set_index("quantity")
 print(f"{'':10s} {'with censor':>12s} {'without':>10s} {'true':>8s}")
 for q, v in (("Emax", TRUE["Emax"]), ("hill", TRUE["hill"]), ("g@thigh", TRUE["g_thigh"])):
     print(f"{q:10s} {est.loc[q, 'estimate']:12.4g} {b.loc[q, 'estimate']:10.4g} {v:8g}")
-print(f"the thigh's residual SD: {est.loc['log10(cfu)@thigh.additive', 'estimate']:.3f} "
-      f"with the censor line, {b.loc['log10(cfu)@thigh.additive', 'estimate']:.3f} without")
+print(
+    f"the thigh's residual SD: {est.loc['log10(cfu)@thigh.additive', 'estimate']:.3f} "
+    f"with the censor line, {b.loc['log10(cfu)@thigh.additive', 'estimate']:.3f} without"
+)
 
 # %% [markdown]
 # Without the line the model is pulled up to meet rows that only ever said "below the
