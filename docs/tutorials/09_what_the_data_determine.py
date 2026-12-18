@@ -39,7 +39,11 @@ TRUE = dict(g=1.0, k=5e-8, beta=50.0, tau=0.5)
 # count goes, and when.
 
 # %%
-text = open("../examples/infection_age_bacteria.tq").read().replace('data "', 'data "../examples/')
+text = (
+    open("../examples/infection_age_bacteria.tq", encoding="utf-8")
+    .read()
+    .replace('data "', 'data "../examples/')
+)
 text = text.replace("n=100", "n=40")  # a coarse age grid, audited in step 7
 text = text.replace("method optimize", "predict nadir = log10(min(bact)) from 0 to 6\n"
                                        "predict t_nadir = tmin(bact) from 0 to 6\n"
