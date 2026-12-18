@@ -42,7 +42,7 @@ from .summaries import summary
 from .text import load
 from .units import Observations, Unit
 
-__version__ = "0.8.1.dev0"
+__version__ = "0.8.1"
 
 __all__ = [
     "__version__",

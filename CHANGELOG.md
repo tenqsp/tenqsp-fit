@@ -5,6 +5,12 @@ versioning; `0.x` releases may change the API.
 
 ## [Unreleased]
 
+## [0.8.1] — 2026-12-18
+What the data determine, and what to do about it: prior sensitivity after `nuts`, candidate
+designs compared by the Fisher information, remedies priced for each ridge, the grid audit
+for models with a continuous axis, the identifiability panels, and a passport that collects
+all of it. Four fixes found while rewriting the documentation. Needs TenQSP 0.9.6.
+
 ### Added
 - **Prior sensitivity after `nuts`.** `result.prior_sensitivity()` reports how far each
   quantity's posterior would move if the priors, or the likelihood, were a little stronger or
@@ -49,6 +55,22 @@ versioning; `0.x` releases may change the API.
   - the doctor's eigenvalue spectrum;
   - the rank check's directions;
   - the prior-to-posterior contraction of the quantities and named predictions.
+
+### Fixed
+- **Candidate designs with an unmeasured output.** A design that measured nothing on one
+  output reported an infinite expected error for *every* quantity, including those it
+  measured well, because the Fisher information was singular as a whole. The quantities of
+  an unmeasured output are now left out of the inversion and listed as unmeasured, and
+  D-efficiency is computed over the rest.
+- **Experiments that do not all give doses.** A fit whose experiments mixed the model's own
+  doses with doses from the data was refused outright. An experiment with no `doses` line
+  now simply gives no doses, and the genuine conflict — the model dosing itself while some
+  experiments dose from the data — raises an error that names the experiments.
+- **`predict(experiment=...)`** asked for the covariates of every experiment instead of the
+  one named, so a prediction for one experiment failed when another used a covariate.
+- **The plain optimizer's end message.** A run that stopped where the line search found no
+  lower −2LL reported only "converged"; it now says so. With several starts, each message
+  says which start it came from.
 
 ### Documentation
 - Two new guide pages: *checking the model* (VPC, NPDE, residual patterns, cross-validation and
