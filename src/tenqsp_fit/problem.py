@@ -51,17 +51,28 @@ METHODS = {
         "Bayesian, NUTS sampling",
         ("chains", "warmup", "samples", "target_accept", "centred"),
     ),
+    "vi": ("Bayesian, approximate: variational inference", ("guide", "rank", "steps", "draws")),
 }
 # a method's options with their defaults (printed in the summary)
 METHOD_DEFAULTS = {
     "nuts": {"chains": 4, "warmup": 1000, "samples": 1000, "target_accept": 0.9, "centred": False},
     "saem": {"explore": 150, "smooth": 100, "replicates": 3, "samples": 1000},
+    "vi": {"guide": "full", "rank": 10, "steps": 10000, "draws": 4000},
 }
 CONSTANTS = {"e": "exp(1)"}  # names users may expect (TenQSP knows pi, not e)
 # options with their defaults (printed in the summary; rule: no silent defaults)
 OPTIONS = {"rtol": 1e-6, "atol": None, "starts": 1, "seed": 0, "maxiter": None, "progress": None,
            "checks": "full", "timeout": None, "cache": "on", "backend": "auto",
            "se": "hessian"}  # fmt: skip
+
+
+def _guide_option(v):
+    """``method vi guide=``: the variational family, ``"full"`` or ``"lowrank"``."""
+    s = str(v).strip().lower()
+    if s not in ("full", "lowrank"):
+        raise ValueError(f"method vi: guide is 'full' (one multivariate normal) or 'lowrank' "
+                         f"(low rank plus diagonal, with rank=), got {v!r}.")  # fmt: skip
+    return s
 
 
 def _centred_option(v):
@@ -1233,6 +1244,9 @@ class Problem:
                 raise TypeError(f"method {name}: unknown option '{k}'.{nearest(k, allowed)}{more}")
             if k == "centred":
                 options[k] = _centred_option(v)
+                continue
+            if k == "guide":
+                options[k] = _guide_option(v)
                 continue
             if k == "target_accept":
                 if not (isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < 1):

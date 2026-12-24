@@ -478,6 +478,12 @@ class Result:
         self.__dict__.update(kw)
 
     @property
+    def draw_based(self) -> bool:
+        """Whether the result holds posterior draws (methods ``nuts`` and ``vi``) instead of
+        one set of estimates with standard errors."""
+        return self.method in ("nuts", "vi")
+
+    @property
     def estimates(self) -> dict[str, float]:
         return dict(zip(self.names, map(float, self.x), strict=True))
 
@@ -906,7 +912,7 @@ class Result:
         however dense and exact, tell the quantities apart? The passport shows it."""
         from .identifiability import identifiability
 
-        x = self.x if self.method != "nuts" else self.draws[list(self.names)].median()
+        x = self.draws[list(self.names)].median() if self.draw_based else self.x
         out = identifiability(self.problem, points=points, seed=seed, times=times,
                               at=np.asarray(x, float), _result=self)  # fmt: skip
         self._identifiability = out

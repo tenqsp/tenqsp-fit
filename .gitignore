@@ -12,6 +12,9 @@ dist/
 .ipynb_checkpoints/
 spikes/**/results/*.npz
 
+# what a validation script writes when it is run (the script is the record, not its output)
+validation/*/results/
+
 # private notes (not part of the repository)
 docs/course/
 

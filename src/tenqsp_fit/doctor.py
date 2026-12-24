@@ -153,18 +153,20 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
     say = say or (lambda text: None)
     out: list[Finding] = []
     nuts = result.method == "nuts"
+    vi = result.method == "vi"
     saem = result.method == "saem"
     if result.status == "stopped":
         by = getattr(result, "stopped_by", None)
         out.append(Finding("stopped", "note", "the fit was stopped before it ended"
                            + (f", by {by}" if by else "") + ": the findings are about where "
                            "it stopped."))  # fmt: skip
-    if nuts:
-        out += _convergence(result)
+    if nuts or vi:
+        out += _convergence(result) if nuts else _approximation(result)
         out += _contraction(result)
         out += _weak_posterior(result)
         out += _shapes(result)
-        out += _centring(result)
+        if nuts:
+            out += _centring(result)
     else:
         out += _converged(result)
         out += _determination(result)
@@ -201,8 +203,8 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
                 out.append(Finding("tolerance check", "note", "not needed: the model is given "
                                    "by formulas of t, so no solver runs."))  # fmt: skip
             else:
-                out += _tolerance_nuts(result) if nuts else _tolerance(result)
-            out += _gradients_nuts(result) if nuts else _gradients(result)
+                out += _tolerance_nuts(result) if nuts or vi else _tolerance(result)
+            out += _gradients_nuts(result) if nuts or vi else _gradients(result)
         except KeyboardInterrupt:
             out.append(Finding("tolerance and gradient checks", "note", "stopped (Ctrl-C) "
                                "before they ended."))  # fmt: skip
@@ -1188,6 +1190,24 @@ def _gradients_nuts(result) -> list[Finding]:
         fd = (float(U2(jnp.asarray(f + h * d))) - float(U2(jnp.asarray(f - h * d)))) / (2 * h)
         rel.append(abs(fd - float(exact)) / max(abs(fd), abs(float(exact)), 1e-2))
     return [_gradient_finding(rel, rtol2, result.problem)]
+
+
+def _approximation(result) -> list[Finding]:
+    """After ``method vi``: how good the fitted shape is (the Pareto k of the importance
+    weights against the true posterior) and whether the starts found one mode."""
+    from .vi import K_BAD
+
+    out = []
+    for w in result.warnings():
+        severity = "problem" if "Pareto k" in w else "warning"
+        out.append(Finding("approximation", severity, w, evidence={"Pareto k": result.pareto_k}))
+    if not out:
+        text = (f"Pareto k {result.pareto_k:.2f}, at most {K_BAD}: the fitted shape is close "
+                "enough to the posterior for its intervals to be read, but it is still an "
+                "approximation (method nuts is exact up to sampling error).")  # fmt: skip
+        ev = {"Pareto k": result.pareto_k, "ELBO": result.elbo}
+        out.append(Finding("approximation", "note", text, evidence=ev))
+    return out
 
 
 def _convergence(result) -> list[Finding]:

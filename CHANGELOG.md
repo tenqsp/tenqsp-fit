@@ -5,6 +5,26 @@ versioning; `0.x` releases may change the API.
 
 ## [Unreleased]
 
+### Added
+- **`method vi`: an approximate posterior by variational inference**, for when `nuts` is the
+  right method but too slow. It approximates exactly the density `nuts` samples — the same
+  potential, priors and non-centred scores — by fitting one normal shape to it with NumPyro's
+  SVI, so the same problem file can be fitted either way and the two compared quantity by
+  quantity.
+  - `method vi guide=full` (a dense multivariate normal, the default up to 30 dimensions) or
+    `guide=lowrank rank=` for larger problems; `steps` (10000) and `draws` (4000) on the method
+    line, `options starts=` and `seed=` as for every other method.
+  - **Did it work?** The draws are importance-weighted against the true posterior and smoothed
+    by PSIS: `result.pareto_k` above 0.7 is reported as a problem, with `method nuts` as the
+    advice (Yao et al. 2018). Starts ending more than 10 apart in ELBO are reported as
+    separate modes, which one normal shape cannot hold.
+  - A VI result does everything a NUTS result does — `table()`, `draws`, `plot_corner()`,
+    `individual()`, `vpc()`, `predict()`, `prior_sensitivity()`, `loo()`, `passport()` — and
+    says **approximate** everywhere, because running VI longer does not make it exact. There
+    is no R-hat or effective sample size: the draws come from a fitted shape, not a chain.
+  - `result.convergence()` lists each start's final ELBO; `result.plot_trace()` shows the
+    ELBO and the variational mean per start.
+
 ### Fixed
 - **`result.prior_sensitivity()` raised `TypeError: Prob not defined.`** with arviz 1.4.0
   (released 2026-12-21), which made `prob` a required argument of `power_scale_lw` and changed

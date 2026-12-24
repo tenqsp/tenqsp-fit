@@ -105,7 +105,14 @@ def log_densities(result) -> tuple[np.ndarray, np.ndarray]:
     post = result.posterior
     flat = np.asarray(result.flat_draws, float)
     flat = flat.reshape(-1, flat.shape[-1])
-    lp_all = np.asarray(result.sample_stats["lp"], float).ravel()
+    lp = result.sample_stats.get("lp") if result.sample_stats else None
+    if lp is None:  # method vi: no sampler kept it, so run the potential at each draw
+        U = jax.jit(jax.vmap(post.potential))
+        lp_all = -np.concatenate(
+            [np.asarray(U(jnp.asarray(flat[a : a + 500])), float) for a in range(0, len(flat), 500)]
+        )
+    else:
+        lp_all = np.asarray(lp, float).ravel()
 
     def parts(f):
         u, W = post.split(f)
@@ -222,10 +229,10 @@ def prior_sensitivity(result, *, summaries=None, draws: int = DRAWS, seed: int =
     """See the module. ``summaries``: named predictions too (True for the problem's predict
     lines and named prior factors, or a list as ``predict`` takes); solved at up to ``draws``
     of the posterior draws."""
-    if result.method != "nuts":
-        raise ValueError(f"prior_sensitivity reweights posterior draws: it is for method nuts; "
-                         f"this fit is {result.method}. A fit with written priors shows them "
-                         "against the estimates in the passport.")  # fmt: skip
+    if not result.draw_based:
+        raise ValueError(f"prior_sensitivity reweights posterior draws: it is for methods nuts "
+                         f"and vi; this fit is {result.method}. A fit with written priors shows "
+                         "them against the estimates in the passport.")  # fmt: skip
     prior_ld, lik_ld = log_densities(result)
     ok = np.isfinite(prior_ld) & np.isfinite(lik_ld)
     names = list(result.names)
