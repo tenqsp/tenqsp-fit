@@ -222,10 +222,10 @@ def prior_sensitivity(result, *, summaries=None, draws: int = DRAWS, seed: int =
     """See the module. ``summaries``: named predictions too (True for the problem's predict
     lines and named prior factors, or a list as ``predict`` takes); solved at up to ``draws``
     of the posterior draws."""
-    if not result.draw_based:
-        raise ValueError(f"prior_sensitivity reweights posterior draws: it is for methods nuts "
-                         f"and vi; this fit is {result.method}. A fit with written priors shows "
-                         "them against the estimates in the passport.")  # fmt: skip
+    if result.method != "nuts":
+        raise ValueError(f"prior_sensitivity reweights posterior draws: it is for method nuts; "
+                         f"this fit is {result.method}. A fit with written priors shows them "
+                         "against the estimates in the passport.")  # fmt: skip
     prior_ld, lik_ld = log_densities(result)
     ok = np.isfinite(prior_ld) & np.isfinite(lik_ld)
     names = list(result.names)
