@@ -5,6 +5,14 @@ versioning; `0.x` releases may change the API.
 
 ## [Unreleased]
 
+### Fixed
+- **`result.prior_sensitivity()` raised `TypeError: Prob not defined.`** with arviz 1.4.0
+  (released 2026-12-21), which made `prob` a required argument of `power_scale_lw` and changed
+  its return to `(log weights, Pareto k)`. Every install after that date, 0.8.1 included, hit it
+  on the first call — and so did the passport, which reported "not computed" instead of the
+  sensitivities. Both arviz-stats 1.3 and 1.4 are now accepted, with `prob=0.05`, the value 1.3
+  held internally, so the numbers are unchanged on either version.
+
 ## [0.8.1] — 2026-12-18
 What the data determine, and what to do about it: prior sensitivity after `nuts`, candidate
 designs compared by the Fisher information, remedies priced for each ridge, the grid audit
