@@ -128,19 +128,41 @@ def log_densities(result) -> tuple[np.ndarray, np.ndarray]:
     return prior, loglik
 
 
+# arviz-stats changed ``power_scale_lw`` in 1.4: ``prob`` (the tail probability of the
+# relative effective sample size) became required, where 1.3 held it at 0.05 inside, and the
+# return became (log weights, Pareto k) where 1.3 gave the log weights alone. Both versions are
+# accepted here, with prob=0.05 so the numbers are the same either way.
+PS_PROB = 0.05
+
+
+def _power_scale_lw(array_stats, logdens, alpha) -> tuple[np.ndarray, float | None]:
+    """The log weights of power scaling by ``alpha``, and their Pareto k where the installed
+    arviz-stats returns it (None otherwise: ``_weights`` then computes it)."""
+    try:
+        out = array_stats.power_scale_lw(logdens, alpha=alpha, prob=PS_PROB)
+    except TypeError:  # arviz-stats < 1.4: no prob= argument, 0.05 inside
+        out = array_stats.power_scale_lw(logdens, alpha=alpha)
+    if isinstance(out, tuple):  # >= 1.4: the Pareto k comes with them
+        lw, k = out
+        return np.asarray(lw, float), float(np.max(np.asarray(k, float)))
+    return np.asarray(out, float), None
+
+
 def _weights(logdens: np.ndarray) -> tuple[list[np.ndarray], float]:
     """Normalized PSIS weights of power scaling by each alpha, and the larger Pareto k."""
     from arviz_stats.base import array_stats
 
     ws, ks = [], []
     for a in ALPHAS:
-        lw = np.asarray(array_stats.power_scale_lw(logdens, alpha=a), float)
+        lw, k = _power_scale_lw(array_stats, logdens, a)
         w = np.exp(lw - np.max(lw))
         ws.append(w / w.sum())
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            _, k = array_stats.psislw(-(a - 1.0) * logdens)  # minus the log ratios
-        ks.append(float(np.asarray(k)))
+        if k is None:  # arviz-stats < 1.4 does not return it
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                _, k = array_stats.psislw(-(a - 1.0) * logdens)  # minus the log ratios
+            k = float(np.asarray(k))
+        ks.append(k)
     return ws, max(ks)
 
 
@@ -200,10 +222,10 @@ def prior_sensitivity(result, *, summaries=None, draws: int = DRAWS, seed: int =
     """See the module. ``summaries``: named predictions too (True for the problem's predict
     lines and named prior factors, or a list as ``predict`` takes); solved at up to ``draws``
     of the posterior draws."""
-    if result.method != "nuts":
-        raise ValueError(f"prior_sensitivity reweights posterior draws: it is for method nuts; "
-                         f"this fit is {result.method}. A fit with written priors shows them "
-                         "against the estimates in the passport.")  # fmt: skip
+    if not result.draw_based:
+        raise ValueError(f"prior_sensitivity reweights posterior draws: it is for methods nuts "
+                         f"and vi; this fit is {result.method}. A fit with written priors shows "
+                         "them against the estimates in the passport.")  # fmt: skip
     prior_ld, lik_ld = log_densities(result)
     ok = np.isfinite(prior_ld) & np.isfinite(lik_ld)
     names = list(result.names)
