@@ -318,7 +318,7 @@ def patterns(result, *, by=None, bins=None, residual: str = "auto", n: int = SIM
     cond = _cond(result)
     units = cond._units
     varying = [name for name, _ in getattr(cond, "varying", ())]
-    population = bool(varying) or result.method == "nuts"
+    population = bool(varying) or result.draw_based
     if residual == "auto":
         residual = "npd" if population else "iwres"
     base = sdtab(result)

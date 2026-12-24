@@ -88,7 +88,7 @@ def test_the_identifiability_panels(ridge):
     # the rank check's direction among a and b
     labels = [t.get_text() for t in dirs.get_xticklabels()]
     assert {"a", "b"} <= set(labels) and dirs.patches
-    assert "for method nuts" in contr.texts[0].get_text()
+    assert "for methods nuts and vi" in contr.texts[0].get_text()
     with pytest.raises(ValueError, match="'fit' or 'identifiability'"):
         ridge.plot_diagnostics(panels="all")
 

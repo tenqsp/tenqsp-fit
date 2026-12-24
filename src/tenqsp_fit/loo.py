@@ -300,7 +300,7 @@ def draws_of(result, *, draws=DRAWS, samples=SAMPLES, seed=0, units=False, score
 
     obj = result.objective
     q = getattr(obj, "q", 0)
-    if result.method == "nuts":
+    if result.draw_based:
         kept = np.asarray(result.kept_draws)
         flat = kept.reshape(-1, kept.shape[-1])
         idx = _thin(len(flat), draws)
@@ -441,7 +441,7 @@ def group_loglik(result, d: Draws, held: _Held, meas, g, G, units_of, seed=0,
 
 
 def _start_modes(result):
-    if result.method == "nuts" and result.unit_scores is not None:
+    if result.draw_based and result.unit_scores is not None:
         return np.median(np.asarray(result.unit_scores).reshape(-1, *result.modes.shape), 0)
     return result.modes
 
@@ -539,7 +539,7 @@ def _without(result, rows_drop=None, meas_rows=None):
 def _refit(result, rows_drop=None, meas_rows=None):
     from .fit import _fit
 
-    return _fit(_without(result, rows_drop, meas_rows), with_se=result.method != "nuts")
+    return _fit(_without(result, rows_drop, meas_rows), with_se=not result.draw_based)
 
 
 def _refit_elpd(result, refit, held, meas, g, ks, units_of, *, draws, samples, seed):
@@ -745,7 +745,7 @@ def loo(result, *, held_out=None, draws: int = DRAWS, refit="auto", k: int = 10,
             "groups."
         )
     t0 = time.perf_counter()
-    if result.method not in ("nuts", "laplace", "saem", "optimize"):
+    if result.method not in ("nuts", "vi", "laplace", "saem", "optimize"):
         raise ValueError(f"loo: not available after method {result.method}.")
     if refit not in ("auto", True, False):
         raise ValueError(f"loo: refit is 'auto', True or False, got {refit!r}.")
@@ -761,7 +761,7 @@ def loo(result, *, held_out=None, draws: int = DRAWS, refit="auto", k: int = 10,
     quiet = result.problem._options.get("progress") == "none"
     say = (lambda text: None) if quiet else (lambda text: print(text, flush=True))
     say(f"loo: held out {held.name} ({G} groups), {draws} draws ...")
-    need_units = held.kind in ("unit", "column") or result.method != "nuts"
+    need_units = held.kind in ("unit", "column") or not result.draw_based
     need_scores = q > 0 and held.kind == "observation"
     d = draws_of(result, draws=draws, samples=samples, seed=seed, units=need_units,
                  scores=need_scores)  # fmt: skip

@@ -529,14 +529,14 @@ def _conditional(result, n, rng):
         raise ValueError("vpc(conditional=True) is for parameters that vary between units; "
                          "here one set of values fits every unit, so result.vpc() already "
                          "simulates the data's own units.")  # fmt: skip
-    if method == "nuts":
+    if getattr(result, "draw_based", False):
         X = np.asarray(result.kept_draws, float).reshape(-1, len(result.names))
         Z = np.asarray(result.unit_scores, float)
         Z = Z.reshape(-1, *Z.shape[2:])
         k = rng.integers(0, len(X), n)
         return X[k], Z[k]
     if method not in ("laplace", "saem"):
-        raise ValueError(f"vpc(conditional=True) is for methods laplace, saem and nuts, "
+        raise ValueError(f"vpc(conditional=True) is for methods laplace, saem, nuts and vi, "
                          f"not {method}.")  # fmt: skip
     obj = result.objective
     x = np.asarray(result.x, float)

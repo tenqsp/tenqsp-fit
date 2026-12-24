@@ -14,7 +14,7 @@ __all__ = ["fit"]
 
 def fit(problem, *, method: str | None = None, progress: str | None = None):
     """Fit ``problem``: ``result = tf.fit(problem)``. ``method`` overrides the problem's
-    (``"optimize"``, ``"laplace"``, ``"saem"``, ``"nuts"``); ``progress``
+    (``"optimize"``, ``"laplace"``, ``"saem"``, ``"nuts"``, ``"vi"``); ``progress``
     (``"text"``, ``"plot"`` or ``"none"``) the problem's ``options progress`` (default: the
     live plot in a notebook, the text elsewhere). Returns a ``Result``; the doctor's
     findings (``result.doctor()``) end its printout."""
@@ -56,6 +56,12 @@ def _fit(problem, *, method=None, progress=None, with_se: bool = True):
         if method is not None and method != problem._method.name:
             problem = _with_method(problem, "nuts")
         return fit_nuts(problem, progress=progress)
+    if name == "vi":
+        from .vi import fit_vi
+
+        if method is not None and method != problem._method.name:
+            problem = _with_method(problem, "vi")
+        return fit_vi(problem, progress=progress)
     if name == "laplace":
         from .laplace import fit_laplace
         from .nested import laplace_objective

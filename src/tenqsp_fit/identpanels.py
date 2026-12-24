@@ -61,7 +61,7 @@ def _profiles(ax, result) -> None:
 def _curvature(result):
     """The matrix whose eigenvalues the doctor reads, on the estimation scales: the Hessian of
     -2LL; after ``nuts``, the posterior precision (the inverse covariance of the draws)."""
-    if result.method == "nuts":
+    if result.draw_based:
         from .doctor import _u_of
 
         names, sc = list(result.names), list(result.scales)
@@ -141,8 +141,8 @@ def _directions(ax, result) -> None:
 
 def _contraction(ax, result) -> None:
     ax.set_title("prior to posterior", fontsize=10)
-    if result.method != "nuts":
-        _note(ax, f"contraction is for method nuts;\nthis fit is {result.method}")
+    if not result.draw_based:
+        _note(ax, f"contraction is for methods nuts and vi;\nthis fit is {result.method}")
         return
     ev = {}
     for f in result.doctor().findings:

@@ -13,7 +13,7 @@ something else.
 | a written likelihood (`likelihood` lines) with parameters that vary between units | an error model; a written likelihood works with [`optimize`](methods/optimize.md), and with [`nuts`](methods/nuts.md) when no parameter varies between units |
 | a profile likelihood after `nuts` | not needed: the posterior gives each quantity's interval |
 | rebuilding TenQSP's derivative function when a run needs more room than its record has, and retrying | such a run counts as a failed run (the doctor counts them, with their causes); start values nearer the estimates help |
-| choosing the method from the evidence (a recommendation after a first fit), variational inference, sequential Monte Carlo | choose the method yourself; the doctor's findings say when a fit by `optimize` or `laplace` is not enough |
+| choosing the method from the evidence (a recommendation after a first fit), sequential Monte Carlo | choose the method yourself; the doctor's findings say when a fit by `optimize` or `laplace` is not enough. Variational inference is now [`vi`](methods/vi.md), an approximate posterior for when `nuts` is too slow |
 | centring and scaling each quantity to order one before optimizing or sampling | quantities are estimated on the log or logit scale; `nuts` adapts its step to the curvature at the start |
 
 ## The population model

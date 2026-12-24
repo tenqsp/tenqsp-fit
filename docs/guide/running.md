@@ -87,7 +87,9 @@ or in Python, `problem.options(starts=4, seed=1, rtol=1e-8)`. Every option and i
 samples=1000 target_accept=0.9` (those are the defaults), and `centred=CL,V` to sample those
 varying parameters centred (see [NUTS](../methods/nuts.md#centred-or-non-centred)), and
 so has `method saem`: `method saem explore=150 smooth=100 replicates=3 samples=1000` (see
-[SAEM](../methods/saem.md)).
+[SAEM](../methods/saem.md)) and `method vi`: `method vi guide=full steps=10000 draws=4000`,
+with `rank=` for `guide=lowrank` (see [VI](../methods/vi.md)). `starts` and `seed` stay on the
+`options` line for every method.
 
 `problem.summary()` lists the options, written or default:
 

@@ -122,5 +122,5 @@ def test_a_prior_against_the_data():
 
 def test_after_other_methods_it_says_why(tmp_path):
     r = tf.fit(lin_problem(tmp_path))
-    with pytest.raises(ValueError, match="for method nuts"):
+    with pytest.raises(ValueError, match="for methods nuts and vi"):
         r.prior_sensitivity()

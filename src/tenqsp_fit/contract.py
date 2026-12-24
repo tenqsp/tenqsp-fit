@@ -30,6 +30,9 @@ METHODS = {
     "-2LL by importance sampling: approximate, with Monte Carlo error",
     "nuts": "the joint posterior of the quantities and the units' values, exact up to the "
     "solver's tolerance, sampled by NUTS",
+    "vi": "the same joint posterior as nuts, approximated by one fitted normal shape "
+    "(variational inference): approximate, and running longer does not make it exact; "
+    "result.pareto_k says how good the approximation is",
 }
 
 

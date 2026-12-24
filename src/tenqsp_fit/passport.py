@@ -161,9 +161,9 @@ def passport(result) -> Passport:
     sections.append(("Likelihood contract", lc.lines()))
     data["likelihood"] = lc.to_dict()
 
-    # prior sensitivity (nuts): the one computed, else computed here (no model run)
+    # prior sensitivity (draws): the one computed, else computed here (no model run)
     sens, sens_error = None, None
-    if result.method == "nuts":
+    if result.draw_based:
         sens = getattr(result, "_sensitivity", None)
         if sens is None:
             try:
@@ -183,15 +183,15 @@ def passport(result) -> Passport:
                                            "strongest"]  # fmt: skip
     lines += [f.message for f in det]
     corr = result.corr.to_numpy()
-    if result.method != "nuts" and np.all(np.isfinite(corr)):  # NONMEM's $COV PRINT=E
+    if not result.draw_based and np.all(np.isfinite(corr)):  # NONMEM's $COV PRINT=E
         eig = np.linalg.eigvalsh(corr)
         ratio = f" (largest over smallest {eig[-1] / eig[0]:.3g})" if eig[0] > 0 else ""
         lines.append("eigenvalues of the correlation matrix of the estimates: "
                      + ", ".join(f"{v:.3g}" for v in eig) + ratio)  # fmt: skip
         data["correlation eigenvalues"] = [float(v) for v in eig]
-    if result.method == "nuts":
-        lines = ["for NUTS, ridges show as quantities the data say little about (below and "
-                 "in the findings); the priors bound them."]  # fmt: skip
+    if result.draw_based:
+        lines = [f"for {result.method}, ridges show as quantities the data say little about "
+                 "(below and in the findings); the priors bound them."]  # fmt: skip
     ident = _ident(result)
     if ident is not None:
         lines += ident.lines()
@@ -202,8 +202,8 @@ def passport(result) -> Passport:
     sections.append(("Ridges and determined combinations", lines))
     data["ridges"] = [f.evidence for f in ridge]
 
-    # 3b. prior sensitivity (nuts)
-    if result.method == "nuts":
+    # 3b. prior sensitivity (draws)
+    if result.draw_based:
         if sens_error is not None:
             sections.append(("Prior sensitivity", [f"not computed: {sens_error}"]))
         if sens is not None:
@@ -241,7 +241,7 @@ def passport(result) -> Passport:
     # 5. numerical checks
     num = [f for f in doctor.findings if f.check in _NUMERICAL]
     lines = _finding_lines(num)
-    if result.method != "nuts":
+    if not result.draw_based:
         from .doctor import failed_text
 
         lines.append(f"{failed_text(result)}; starts redrawn: "
@@ -396,7 +396,7 @@ def _quantities(result, doctor, sens=None) -> pd.DataFrame:
              for n in f.evidence.get("quantities", [])}  # fmt: skip
     weak = {n for f in doctor.findings if f.check == "weakly determined"
             for n in f.evidence.get("quantities", [])}  # fmt: skip
-    nuts = result.method == "nuts"
+    nuts = result.draw_based
     contraction = {}
     for f in doctor.findings:
         if f.check == "prior and data":
@@ -487,7 +487,7 @@ def _prior(result, name: str) -> str:
     for p in getattr(result, "priors", None) or []:
         if p.name == name:
             return str(p)
-    if result.method == "nuts" and name.startswith("corr("):
+    if result.draw_based and name.startswith("corr("):
         return "LKJ(2) (default)"
     for p in result.problem._priors:
         if p.name == name:

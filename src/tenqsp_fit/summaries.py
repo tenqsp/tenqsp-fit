@@ -543,9 +543,9 @@ def from_fit(result, summaries, *, n, seed, covariates, bounds) -> Summaries:
         if bounds != "profile":
             raise ValueError(f"predict: bounds is 'profile' (confidence bounds along the "
                              f"profiles) or None, got {bounds!r}.")  # fmt: skip
-        if result.method == "nuts":
-            raise ValueError("predict: bounds='profile' is for optimize and laplace; after "
-                             "nuts the posterior gives the intervals.")  # fmt: skip
+        if result.draw_based:
+            raise ValueError(f"predict: bounds='profile' is for optimize and laplace; after "
+                             f"{result.method} the posterior gives the intervals.")  # fmt: skip
         X, used = _profile_points(result)
         values, failed = compute(problem, result.objective, X, PROFILE, rng, chosen_,
                                  covariates=covariates, who="predict", last=last)  # fmt: skip

@@ -88,6 +88,7 @@ nav:
       - laplace: methods/laplace.md
       - saem: methods/saem.md
       - nuts: methods/nuts.md
+      - vi: methods/vi.md
   - Not yet: not-yet.md
   - Decision records:
       - adr/README.md
@@ -95,3 +96,6 @@ nav:
       - "0002 laplace defaults": adr/0002-laplace-defaults.md
       - "0003 nuts defaults": adr/0003-nuts-defaults.md
       - "0004 profile likelihood": adr/0004-profile-likelihood.md
+      - "0005 fast laplace": adr/0005-fast-laplace.md
+      - "0006 bounded optimizers": adr/0006-bounded-optimizers.md
+      - "0007 vi defaults": adr/0007-vi-defaults.md
