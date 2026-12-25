@@ -26,6 +26,15 @@ versioning; `0.x` releases may change the API.
     ELBO and the variational mean per start.
 
 ### Fixed
+- **The doctor's `replicates` check reported agreement it had not measured.** It compares each
+  quantity's spread over the replicates that reached the best fit against that quantity's
+  standard error. Where there is no standard error — a quantity at a bound, or an information
+  matrix that is not positive definite — the ratio is not a number, and those quantities were
+  dropped silently; when none had one, every quantity was dropped and the check still reported
+  "the 3 replicates agree within the standard errors". Seen on the parent–metabolite fit of
+  tutorial 06 with jax 0.12.2, where the replicates in fact disagree by up to 2.3 SE. Now a
+  quantity with no standard error is named as unchecked (a warning, not a note), and where none
+  has one the check says it cannot be made and gives the spread on the estimates' own scale.
 - **`result.prior_sensitivity()` raised `TypeError: Prob not defined.`** with arviz 1.4.0
   (released 2026-12-21), which made `prob` a required argument of `power_scale_lw` and changed
   its return to `(log weights, Pareto k)`. Every install after that date, 0.8.1 included, hit it

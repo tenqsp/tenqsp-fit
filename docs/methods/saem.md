@@ -145,8 +145,12 @@ within the standard errors. A replicate whose −2LL ends more than 3.84 above t
 not reached it: SAEM converges slowly from some starts (on warfarin with `combined1`, about
 one replicate in seven stays where the error is nearly all proportional; FOCE-I from there
 goes straight to the best fit, and running longer does not help). It is named, and left out
-of the comparison; the doctor warns when only one replicate reached the best. It warns when a unit's effective sample size is below 50, and reports the gap between
-FOCE-I's −2LL and the exact one.
+of the comparison; the doctor warns when only one replicate reached the best. Where a
+quantity has no standard error — at a bound, or where the information matrix is not positive
+definite — there is nothing to compare its spread against, so it is named as unchecked rather
+than counted as agreeing; if no quantity has one, the comparison is reported as impossible and
+the spread given on the estimates' own scale instead. It warns when a unit's effective sample
+size is below 50, and reports the gap between FOCE-I's −2LL and the exact one.
 
 ## The exact −2LL after laplace
 
