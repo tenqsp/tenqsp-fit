@@ -237,6 +237,7 @@ THEOPH = Path(__file__).parents[1] / "docs" / "examples" / "theoph_pop.tq"
 
 
 @pytest.mark.slow
+@pytest.mark.timeout(600)  # a fit, two exact refits and PSIS: 164 s here, past the 120 s default
 def test_theophylline_psis_against_exact_refits():
     import tenqsp_fit.loo as L
 

@@ -99,3 +99,4 @@ nav:
       - "0005 fast laplace": adr/0005-fast-laplace.md
       - "0006 bounded optimizers": adr/0006-bounded-optimizers.md
       - "0007 vi defaults": adr/0007-vi-defaults.md
+      - "0008 negative curvature": adr/0008-negative-curvature.md
