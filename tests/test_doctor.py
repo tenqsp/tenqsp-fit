@@ -319,6 +319,38 @@ def test_replicates_that_reached_the_best_are_compared():
     )
 
 
+def test_replicates_are_not_passed_against_missing_standard_errors():
+    """With no standard errors (a singular information matrix, as jax 0.12.2 produces on a
+    knife-edge SAEM fit) spread/SE is NaN for every quantity, and the check used to fall
+    through to "agree within the standard errors" — a reassurance about a comparison that
+    never happened. It must say instead that it cannot be made."""
+    rows = [(1.0, 0.05), (1.3, 0.05), (1.05, 0.05)]  # 'a' spreads 30 % between replicates
+    (g,) = _replicates([639.1, 640.0, 639.3], rows, se=(np.nan, np.nan))
+    assert g.severity == "warning"
+    assert "agree within the standard" not in g.message
+    assert "cannot be compared" in g.message and "no quantity has a standard error" in g.message
+    assert "a (30 %)" in g.message  # the spread is still reported, on its own scale
+    assert "method laplace" in g.remedy
+    assert g.evidence["no standard error"] == ["a", "b"]
+    # an SE of zero is no SE either
+    (g,) = _replicates([639.1, 640.0, 639.3], rows, se=(0.0, 0.0))
+    assert "cannot be compared" in g.message
+
+
+def test_replicates_without_a_standard_error_are_named():
+    """One quantity at a bound: the others are checked, and the uncovered one is named rather
+    than silently dropped from the comparison."""
+    rows = [(1.0, 0.05), (1.0, 0.09), (1.0, 0.051)]  # 'a' identical, 'b' spreads
+    (g,) = _replicates([639.1, 640.0, 639.3], rows, se=(0.1, np.nan))
+    assert g.severity == "warning" and "1 of 2 quantities have no standard error" in g.message
+    assert "b" in g.message and g.evidence["no standard error"] == ["b"]
+    # and when a quantity that is checked also disagrees, both are said
+    (g,) = _replicates([639.1, 640.0, 639.3], [(1.0, 0.05), (1.3, 0.09), (1.05, 0.051)],
+                       se=(0.1, np.nan))  # fmt: skip
+    assert "disagree by more than a standard error: a (3.0 SE)" in g.message
+    assert "A further 1 quantity has no standard error" in g.message
+
+
 def test_a_shape_the_data_do_not_determine():
     """A Box-Cox power whose interval covers 0 and a Student-t's df whose interval reaches far:
     noted against the simpler family (no Laplace objective here: no -2LL comparison)."""

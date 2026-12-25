@@ -499,14 +499,19 @@ def _replicates(result) -> list[Finding]:
         best = int(np.nanargmin(v))
         at = np.isfinite(v) & (v - v[best] <= CHI2_95)
         d = float(np.nanmax(v[at]) - v[best])
+        spread = vals[at].max(0) - vals[at].min(0)
         with np.errstate(divide="ignore", invalid="ignore"):
-            ratio = (vals[at].max(0) - vals[at].min(0)) / se
-            apart = np.abs(vals - vals[best]) / se
+            ratio = spread / np.where(se > 0, se, np.nan)
+            apart = np.abs(vals - vals[best]) / np.where(se > 0, se, np.nan)
+            rel = spread / np.abs(vals[best])  # the fallback when there is no SE
+        checked = np.isfinite(ratio)  # a quantity whose agreement can be measured in SEs
         ev = {
             "-2LL": [float(a) for a in v],
             "reached the best": [bool(a) for a in at],
             "spread / SE": {n: float(r) for n, r in zip(names, ratio, strict=True)},
         }
+        if not checked.all():
+            ev["no standard error"] = [n for n, c in zip(names, checked, strict=True) if not c]
         behind = [i for i in range(len(v)) if not at[i]]
         if behind:
             col = next((c for c in ("replicate", "start") if c in tab), None)  # SAEM: replicate
@@ -530,25 +535,56 @@ def _replicates(result) -> list[Finding]:
                 ev))  # fmt: skip
         bad = [(names[k], float(ratio[k])) for k in np.argsort(-np.nan_to_num(ratio))
                if np.isfinite(ratio[k]) and ratio[k] > 1]  # fmt: skip
+        widest = ", ".join(
+            f"{names[k]} ({rel[k] * 100:.0f} %)"
+            for k in np.argsort(-np.nan_to_num(rel))[:3]
+            if np.isfinite(rel[k]) and rel[k] > 0
+        )
+        missing = int((~checked).sum())
         if at.sum() < 2:
             pass
+        elif not checked.any():
+            # Every SE is missing, so spread/SE is NaN for every quantity: the agreement
+            # cannot be measured at all. Saying the replicates "agree within the standard
+            # errors" here would be a reassurance about a comparison that never happened.
+            out.append(Finding(
+                "replicates", "warning",
+                f"the {int(at.sum())} replicates that reached the best fit cannot be compared: "
+                f"no quantity has a standard error, so there is nothing to measure their "
+                f"agreement against. Their -2LL differ by up to {d:.2f}, and the widest spread "
+                f"in the estimates themselves is "
+                f"{widest if widest else 'zero (the replicates are identical)'}. The one with "
+                "the lowest -2LL is reported.",
+                "the standard errors are missing because the information matrix was not "
+                "positive definite at the estimates — see the finding about it. Compare the "
+                "replicates by hand in result.starts, and refit with method laplace from these "
+                "estimates to find out which quantities the curvature cannot resolve.",
+                ev))  # fmt: skip
         elif bad:
             which = ", ".join(f"{n} ({r:.1f} SE)" for n, r in bad[:4])
             out.append(Finding(
                 "replicates", "warning",
                 f"the {int(at.sum())} replicates that reached the best fit disagree by more "
                 f"than a standard error: {which}; their -2LL differ by up to {d:.2f}. The one "
-                "with the lowest -2LL is reported.",
+                "with the lowest -2LL is reported."
+                + (f" A further {missing} quantit{'y has' if missing == 1 else 'ies have'} no "
+                   f"standard error, so {'it is' if missing == 1 else 'they are'} not checked: "
+                   f"{', '.join(ev['no standard error'])}." if missing else ""),
                 "run longer (method saem explore=600 smooth=400) or more replicates; a "
                 "quantity that stays apart may not be determined by the data (result.profile "
                 "is not available after saem: refit with method laplace and profile it).",
                 ev))  # fmt: skip
         else:
+            uncovered = ", ".join(ev["no standard error"]) if missing else ""
+            some = (f" {missing} of {len(names)} quantities have no standard error and are "
+                    f"not covered by that: {uncovered}." if missing else "")  # fmt: skip
             out.append(Finding(
-                "replicates", "note",
+                "replicates", "note" if not missing else "warning",
                 f"the {int(at.sum())} replicates that reached the best fit agree within the "
-                f"standard errors; -2LL within {d:.2f}.",
-                evidence=ev))  # fmt: skip
+                f"standard errors; -2LL within {d:.2f}.{some}",
+                ("compare those in result.starts; a quantity with no standard error is at a "
+                 "bound or not resolved by the curvature." if missing else ""),
+                ev))  # fmt: skip
     ess = np.asarray(getattr(result, "ess_units", []), float)
     if ess.size and np.nanmin(ess) < LOW_ESS:
         low = int(np.sum(ess < LOW_ESS))
