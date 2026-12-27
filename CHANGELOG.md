@@ -26,6 +26,20 @@ versioning; `0.x` releases may change the API.
     ELBO and the variational mean per start.
 
 ### Fixed
+- **The doctor called a flat direction a saddle.** A negative eigenvalue of the Hessian was
+  reported as `not at a minimum: the fit stopped at a saddle or before the minimum`, on a fixed
+  relative threshold. But neither way of getting the Hessian measures a nearly flat direction
+  accurately: central differences (`optimize`, `laplace`) have an error of about `4e/h²` (`e` the
+  error of evaluating -2LL), and Louis' formula (`saem`) carries Monte Carlo error from the
+  draws. Either way the sign of a small eigenvalue can be noise. Tutorial 06's
+  parent–metabolite fit reported it under jax 0.12.2 and not under 0.12.1 from the same
+  estimates — an eigenvalue of -0.199 against a largest of 4.2e4, in a direction whose own
+  curvature measures +1.78 with -2LL rising both ways. The doctor now measures that one
+  direction's curvature along itself before reporting anything (two model runs, only when a
+  negative eigenvalue appears), reports it as a **flat direction** with the ridges where the
+  curvature does not clear the measurement's own error, and where it does, quotes the curvature
+  measured and how far -2LL actually falls. See
+  [ADR 0008](docs/adr/0008-negative-curvature.md).
 - **The doctor's `replicates` check reported agreement it had not measured.** It compares each
   quantity's spread over the replicates that reached the best fit against that quantity's
   standard error. Where there is no standard error — a quantity at a bound, or an information

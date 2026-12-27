@@ -245,6 +245,62 @@ def test_a_saddle_is_not_a_ridge():
     assert not [f for f in found if f.check == "ridge"]
 
 
+def _quadratic(u0, A, v0=1000.0, eps=1e-3):
+    """A -2LL that is exactly quadratic with curvature ``A``, and whose value at the problem's
+    tolerances is ``eps`` above its value at tighter ones (an evaluation error to measure)."""
+    u0, A = np.asarray(u0, float), np.asarray(A, float)
+
+    def vg(u, tol=None):
+        d = np.asarray(u, float) - u0
+        return v0 + 0.5 * d @ A @ d + (0.0 if tol is not None else eps), A @ d
+
+    return vg
+
+
+def _curved(hessian, truth, x=(1.0, 1.0)):
+    """A fit whose assembled Hessian is ``hessian`` while -2LL really curves as ``truth``."""
+    return SimpleNamespace(
+        hessian_u=np.asarray(hessian, float), names=["ka", "ke"], x=np.asarray(x, float),
+        scales=[("log",), ("log",)], covariance_status="failed: not positive definite",
+        value_and_gradient=_quadratic(np.log(np.asarray(x, float)), truth),
+        objective=SimpleNamespace(tighter=lambda factor: {"rtol": 1e-10}),
+    )  # fmt: skip
+
+
+def test_a_flat_direction_is_not_called_a_saddle():
+    """A nearly flat direction's eigenvalue is measured poorly whichever way the Hessian is
+    got -- differences along each axis, or Louis' formula over saem's draws -- so it can come
+    out negative where -2LL really curves upward (tutorial 06 under jax 0.12.2: an eigenvalue
+    of -0.199 against a largest of 4.2e4, in a direction whose own curvature measures +1.78).
+    Measured along that direction, it must be reported as flat and not as a saddle."""
+    found = Dr._determination(_curved([[4.0, 0.0], [0.0, -1.0]], [[4.0, 0.0], [0.0, 2.0]]))
+    assert [f.check for f in found if f.check == "not at a minimum"] == []
+    assert "standard errors" in {f.check for f in found}  # still said: there are none
+    assert [f.check for f in found if f.check == "ridge"]  # reported as a flat direction
+
+
+def test_a_real_saddle_is_still_reported():
+    """Where -2LL does curve downward along the direction, the problem stands -- now with the
+    curvature measured along it, and how far -2LL falls."""
+    found = Dr._determination(_curved([[4.0, 0.0], [0.0, -1.0]], [[4.0, 0.0], [0.0, -1.0]]))
+    (saddle,) = [f for f in found if f.check == "not at a minimum"]
+    assert saddle.severity == "problem" and "ke" in saddle.message
+    assert "Measured along that direction alone, the curvature is -1" in saddle.message
+    assert saddle.evidence["curvature"] == pytest.approx(-1.0, rel=1e-6)
+    assert saddle.evidence["eigenvalue"] == -1.0
+    # a quadratic that curves at -1 is 1 lower a step sqrt(2) away, and this one is exactly that
+    assert saddle.evidence["-2LL at a step that would fall by 1"] == pytest.approx(-1.0, abs=1e-3)
+
+
+def test_a_curvature_that_cannot_be_measured_leaves_the_finding_alone():
+    """No objective to run again (a result read back, say): the finding is reported as before,
+    without the measured sentence."""
+    r = SimpleNamespace(hessian_u=np.diag([4.0, -1.0]), names=["ka", "ke"],
+                        scales=[("log",), ("log",)], covariance_status="failed")  # fmt: skip
+    (saddle,) = [f for f in Dr._determination(r) if f.check == "not at a minimum"]
+    assert "Measured along" not in saddle.message and "curvature" not in saddle.evidence
+
+
 def test_waterfall_without_a_finished_start():
     r = tf.Result.__new__(tf.Result)
     r.starts = pd.DataFrame({"-2LL": [np.nan]})

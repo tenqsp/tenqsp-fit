@@ -64,6 +64,12 @@ import pandas as pd
 __all__ = ["Doctor", "Finding", "examine"]
 
 RIDGE = 1e-3  # singular-value ratio below which a direction is a ridge
+# A negative eigenvalue of the Hessian is checked by measuring that one direction's
+# curvature on its own (ADR 0008). The step: a quadratic of that eigenvalue would change -2LL
+# by CURV_SIGNAL times the -2LL's own evaluation error, which puts the second difference's
+# error (about 4 e / t^2) at 2/CURV_SIGNAL of the eigenvalue being tested.
+CURV_SIGNAL = 100.0
+CURV_MARGIN = 3.0  # how many times that error the curvature must clear to count as downward
 LOADING = 0.3  # loadings named in a ridge
 WEAK_FACTOR = 10.0  # a log-scale quantity whose 95 % interval spans more than this factor
 WEAK_RANGE = 0.5  # within bounds: a 95 % interval covering more than this part of the range
@@ -257,6 +263,109 @@ def _combination(v, names, sc) -> tuple[str, list[str]]:
             f"change when {labels} move together as {move}"), who  # fmt: skip
 
 
+def _m2ll_at(result):
+    """``f(u)``, -2LL at ``u`` on the estimation scale, and ``f(u, tight)`` at the tighter
+    tolerances; None when the fit carries nothing that can be evaluated again."""
+    from .laplace import Laplace
+    from .optimize import to_x
+
+    obj = getattr(result, "objective", None)
+    if obj is None:
+        return None
+    vg = getattr(result, "value_and_gradient", None)
+    if vg is not None:  # the fit's own compiled function (no new compile)
+
+        def value(u, tol=None):
+            u = np.asarray(u, float)
+            return float(vg(u)[0] if tol is None else vg(u, tol)[0])
+
+    elif isinstance(obj, Laplace):  # laplace and saem: FOCE-I at the conditional modes
+
+        def value(u, tol=None):
+            return float(obj.evaluate(np.asarray(u, float), gradient=False, tol=tol)[0])
+
+    elif getattr(obj, "_jit", None) is not None:
+        sc = result.scales
+
+        def value(u, tol=None):
+            x = to_x(jnp.asarray(u, float), sc)
+            return float(obj._jit(x) if tol is None else obj._jit(x, tol))
+
+    else:
+        return None  # pragma: no cover - every method has one of the three
+    return value
+
+
+def _probe(result):
+    """What is needed to measure a curvature again: ``(f, u0, v0, eps)`` -- -2LL at ``u`` on
+    the estimation scale, the estimates there, its value, and its own evaluation error (the
+    change between the problem's tolerances and tighter ones). None if it cannot be had."""
+    from .optimize import to_u
+
+    f = _m2ll_at(result)
+    if f is None:
+        return None
+    try:
+        u0 = np.asarray(to_u(np.asarray(result.x), result.scales), float)
+        v0 = f(u0)
+        cond = getattr(result.objective, "_cond", result.objective)
+        eps = abs(f(u0, cond.tighter(TIGHTEN)) - v0)
+    except Exception:  # noqa: BLE001 - a diagnostic never breaks the fit it describes
+        return None
+    return (f, u0, v0, eps) if np.isfinite(v0) and np.isfinite(eps) else None
+
+
+def _one_direction(ctx, free, p, v, w) -> dict | None:
+    """-2LL's curvature along one eigen-direction, measured on its own by a central difference
+    at a step the eigenvalue ``w`` makes visible above the evaluation error.
+
+    A nearly flat direction's eigenvalue is not measured accurately by either way of getting
+    the Hessian -- central differences along each axis (error about 4e/h^2 an entry, summed
+    over them) or Louis' formula over saem's draws (Monte Carlo) -- so its sign can be noise:
+    on tutorial 06's fit an eigenvalue of -0.199 (against a largest of 4.2e4) belongs to a
+    direction whose own curvature measures +1.78, with -2LL rising both ways along it.
+    Measuring the one direction costs two model runs, against the p^2 the Hessian cost."""
+    if ctx is None:
+        return None
+    f, u0, v0, eps = ctx
+    d = np.zeros(p)
+    d[list(free)] = v  # the Hessian is over the free quantities; the model wants all of them
+    t = math.sqrt(2 * CURV_SIGNAL * max(eps, 1e-12) / abs(w))
+    for _ in range(4):  # a shorter step if the model cannot be run out there
+        try:
+            vp, vm = f(u0 + t * d), f(u0 - t * d)
+        except Exception:  # noqa: BLE001
+            return None
+        if np.isfinite(vp) and np.isfinite(vm):
+            return {"step": t, "curvature": (vp + vm - 2 * v0) / t**2,
+                    "error": 4 * eps / t**2,  # of a second difference at this step
+                    "-2LL forward": vp - v0, "-2LL back": vm - v0}  # fmt: skip
+        t /= 4
+    return None
+
+
+def _fall_of_one(ctx, free, p, v, curvature) -> float:
+    """How far -2LL actually falls where a quadratic of that curvature would put it 1 lower:
+    the evidence for a saddle, in the unit the user reads -2LL in."""
+    f, u0, _, _ = ctx
+    d = np.zeros(p)
+    d[list(free)] = v
+    t = math.sqrt(2 / abs(curvature))
+    try:
+        return float(min(f(u0 + t * d), f(u0 - t * d)) - ctx[2])
+    except Exception:  # noqa: BLE001
+        return math.nan
+
+
+def _measured(said: dict | None) -> str:
+    """The sentence that reports a measured curvature, where there is one."""
+    if said is None:
+        return ""
+    return (f" Measured along that direction alone, the curvature is {said['curvature']:.3g} "
+            f"(at a step of {said['step']:.2g}, where the measurement's own error is "
+            f"{said['error']:.2g}).")  # fmt: skip
+
+
 def _determination(result) -> list[Finding]:
     """Ridges, and quantities weakly determined (from the curvature of the standard errors)."""
     H = np.asarray(getattr(result, "hessian_u", np.nan), float)
@@ -298,17 +407,33 @@ def _determination(result) -> list[Finding]:
         )]  # fmt: skip
     in_ridge: set[str] = set()
     flat = []  # (ratio, direction, its quantities)
+    at_hand: list = []  # the probe's (f, u0, v0, eps), set up at the first negative eigenvalue
     for k in range(len(w)):
-        if w[k] < -(RIDGE**2) * top:  # curves down, beyond round-off: not a ridge
+        if w[k] < -(RIDGE**2) * top:  # curves down -- or the round-off of a flat direction
             who = sorted(_combination(V[:, k], names, sc)[1], key=names.index)
+            ev = {"quantities": who, "eigenvalue": float(w[k]), "largest eigenvalue": top,
+                  "direction": dict(zip(names, map(float, V[:, k]), strict=True))}  # fmt: skip
+            if not at_hand:
+                at_hand.append(_probe(result))
+            said = _one_direction(at_hand[0], free, len(result.names), V[:, k], w[k])
+            if said is not None:
+                ev |= {key: float(x) for key, x in said.items()}
+                if said["curvature"] >= -CURV_MARGIN * said["error"]:
+                    # measured on its own, the direction does not curve downward: the negative
+                    # eigenvalue is the error of the Hessian's own estimate, and it is
+                    # flat (reported below with the other ridges), not a saddle
+                    flat.append((0.0, V[:, k], _combination(V[:, k], names, sc)[1]))
+                    continue
+                ev["-2LL at a step that would fall by 1"] = _fall_of_one(at_hand[0], free,
+                    len(result.names), V[:, k], said["curvature"])  # fmt: skip
             out.append(Finding(
                 "not at a minimum", "problem",
                 f"-2LL curves downward at the estimates along a direction of {_and_names(who)}: "
-                "the fit stopped at a saddle or before the minimum, not at a minimum.",
+                "the fit stopped at a saddle or before the minimum, not at a minimum."
+                + _measured(said),
                 "refit from the estimates (or with more starts) and check the trace "
                 "(result.plot_trace()).",
-                {"quantities": who, "direction": dict(zip(names, map(float, V[:, k]),
-                                                          strict=True))},
+                ev,
             ))  # fmt: skip
             continue
         ratio = math.sqrt(max(w[k], 0.0) / top)

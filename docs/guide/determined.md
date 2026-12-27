@@ -36,6 +36,15 @@ minimum (it stopped at a saddle, or before the minimum). The doctor reports it a
 **not at a minimum**, naming the quantities of that direction; refit from the estimates or
 with more starts.
 
+Before saying that, the doctor **measures that one direction's curvature along itself** (two
+model runs), because a nearly flat direction's curvature is not measured accurately by either
+way of getting the Hessian — differences along each axis (`optimize`, `laplace`) or Louis'
+formula over the draws (`saem`) — so its sign can be noise. The finding then
+quotes the curvature measured, the step it was measured at, and the measurement's own error —
+and where −2LL does fall, how far it falls. A direction whose curvature does not clear that
+error is reported as **flat**, with the ridges above, which is what it is. See
+[ADR 0008](../adr/0008-negative-curvature.md) for the numbers this was decided on.
+
 What to do: measure what tells the quantities apart (another output, another design), write a
 prior on one of them from other knowledge (see [estimates and distributions](estimates.md)), or
 fix one and say so. The finding gives the expected RSEs after each of these, from the fit's
@@ -327,7 +336,7 @@ to compute it.
 - **The eigenvalue spectrum** the doctor reads: the curvature of −2LL at the estimates on the
   estimation scales (after `nuts`, the posterior precision), as the doctor's curvature ratio,
   with the 10⁻³ line below which it calls a ridge. A direction that is flat to round-off is
-  marked "flat"; one that curves down marks a fit not at a minimum.
+  marked "flat"; one that curves down, measured along itself, marks a fit not at a minimum.
 - **The rank check's directions** (`result.identifiability()`): each direction's loadings.
 - **Prior to posterior** (after `nuts`): each quantity's posterior SD over its prior's, and
   each named prediction's 95 % interval width over its prior's, on a log scale (1: the data
