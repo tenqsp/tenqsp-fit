@@ -194,10 +194,14 @@ assert r.corr.loc["ka.median", "k.median"] < -0.8
 # wide, closer but still too narrow: no standard error, which assumes −2LL is a parabola,
 # can follow a bent ridge. For such quantities, report the profile.
 #
-# The spread of `Kpm` between subjects is near 0 (0.01 or less): the conversion rate hardly
-# varies, and the data give no information on how little. It has no standard error
-# ("conditional" in the printout), as an estimate at a bound, and the doctor suggests a
-# spread of 0. Monolix's estimate, 0.02, is as small; its interval reaches 0.
+# The spreads between subjects are the other thing the data barely determine here. The
+# spread of `Kpm` is near 0 (about 0.01): the conversion rate hardly varies between subjects,
+# and its standard error is larger than the estimate (an RSE above 200 %). It is not
+# determined apart from the spread of `k`: the doctor reports that ridge, and one of the two
+# is held with no standard error of its own ("conditional" in the printout), so that the
+# other sixteen quantities keep theirs instead of all of them being lost to one flat
+# direction. Monolix's estimate of the same spread, 0.02, is as small; its interval reaches 0.
+# Fixing it at 0 is a reasonable model, and the doctor prices that remedy.
 #
 # ## 5. Censoring between 0 and the limit
 #

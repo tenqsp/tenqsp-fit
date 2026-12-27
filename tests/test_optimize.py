@@ -686,3 +686,23 @@ def test_a_start_ending_on_a_bound_does_not_lose_the_fit(tmp_path, monkeypatch):
     r = tf.fit(p)
     assert r.status == "converged"
     assert r.estimates["conc.additive"] > 0.01
+
+
+def test_a_quantity_not_determined_apart_from_others_is_held_and_the_rest_keep_their_errors():
+    """One direction the Hessian does not determine used to cost every quantity its standard
+    error. Held, as a quantity at a bound is, it costs only its own, and the status says with
+    what it is confounded."""
+    V = np.array([[0.8, -0.6, 0.0], [0.6, 0.8, 0.0], [0.0, 0.0, 1.0]])
+    H = V @ np.diag([1e-14, 100.0, 400.0]) @ V.T  # the first direction: flat
+    u = np.zeros(3)
+    sc = [("as is",)] * 3
+    names = ["a", "b", "c"]
+    lost = O.covariance(None, u, sc, hessian=H, names=names)
+    assert lost["covariance_status"].startswith("failed") and np.isnan(lost["se"]).all()
+    kept = O.covariance(None, u, sc, hessian=H, names=names, undetermined={0: [1]})
+    assert np.isnan(kept["se"][0]) and np.all(np.isfinite(kept["se"][1:]))
+    assert kept["not_determined"] == ["a"]
+    assert kept["covariance_status"] == (
+        "conditional: a is not determined apart from b: no standard error; the others' are "
+        "computed with it held there"
+    )

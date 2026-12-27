@@ -55,6 +55,18 @@ When the curvature is not positive in any direction, the fit did not reach a min
 (**problem**, "not at a minimum"). When the standard errors could not be computed at all, the
 doctor says why (**problem**, "standard errors").
 
+**A ridge no longer costs the other quantities their standard errors.** The covariance is the
+inverse of the Hessian, and a flat direction makes it uninvertible — which used to mean no
+standard error for anything. After `method saem` the quantity a direction the draws cannot
+resolve is mostly made of is now **held**, as a quantity at a bound is: it gets no standard
+error, the status names what it could not be told apart from (also in
+`result.not_determined`), and everything else keeps its own. Which directions those are is
+measured, not assumed: the Monte Carlo error of each direction's curvature comes from the
+same jackknife over rounds of draws that the standard errors use, and a direction whose
+curvature is within three times that error of 0 is one more draws would not settle. The ridge
+finding above still names the combination and prices the remedies. See
+[ADR 0009](../adr/0009-unresolved-direction.md).
+
 ## Before fitting: the rank check
 
 A ridge says that *these* data do not tell quantities apart. Whether *any* data of the same

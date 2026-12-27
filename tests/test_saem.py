@@ -121,3 +121,102 @@ def test_stationary():
     assert _stationary(noise)
     trend = noise + np.linspace(0, 10, 100)[:, None, None]
     assert not _stationary(trend)
+
+
+def _rounds(H, spread, K=4, seed=0):
+    """``K`` leave-one-round-out Hessians scattered about ``H`` by ``spread``: what a jackknife
+    over rounds of importance draws sees as the Monte Carlo error of Louis' formula."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for _ in range(K):
+        E = rng.normal(0, spread, H.shape)
+        out.append(H + 0.5 * (E + E.T))
+    return out
+
+
+def _flat_hessian(flat):
+    """A 3x3 Hessian of -2LL whose first direction (0.8 of the first quantity, 0.6 of the
+    second) curves by ``flat`` and whose other two curve by 100 and 400."""
+    V = np.array([[0.8, -0.6, 0.0], [0.6, 0.8, 0.0], [0.0, 0.0, 1.0]])
+    return V @ np.diag([flat, 100.0, 400.0]) @ V.T
+
+
+def test_a_direction_the_draws_cannot_resolve_is_held():
+    """A direction whose curvature is within its own Monte Carlo error of 0 is not resolved by
+    the draws, and no reachable number of them would resolve it: the quantity it is mostly
+    made of is held, and the others it is made of are named with it."""
+    from tenqsp_fit.saem import _unresolved
+
+    H = _flat_hessian(-0.2)  # as tutorial 06's: negative, but far inside the draws' error
+    found = _unresolved(H, _rounds(H, 1.0), [0, 1, 2])
+    assert found == (0, [1])  # 0.8 of the first quantity, 0.6 of the second
+
+
+def test_a_direction_that_really_curves_downward_is_not_held():
+    """-2LL curving downward by more than the draws' error is a fit not at a minimum, which is
+    reported as one: holding a quantity would hide it."""
+    from tenqsp_fit.saem import _unresolved
+
+    H = _flat_hessian(-20.0)
+    assert _unresolved(H, _rounds(H, 1.0), [0, 1, 2]) is None
+
+
+def test_a_resolved_direction_is_left_alone():
+    """Every direction's curvature clears its own error: nothing is held, and the standard
+    errors come from the whole Hessian."""
+    from tenqsp_fit.saem import _unresolved
+
+    H = _flat_hessian(10.0)
+    assert _unresolved(H, _rounds(H, 0.3), [0, 1, 2]) is None
+
+
+def test_a_held_quantity_is_not_looked_at_again():
+    """``keep`` leaves out what is already held: the next flattest direction among the rest is
+    the one measured."""
+    from tenqsp_fit.saem import _unresolved
+
+    H = _flat_hessian(-0.2)
+    assert _unresolved(H, _rounds(H, 1.0), [1, 2]) is None  # without 0, nothing is flat
+
+
+def test_a_ridge_costs_only_its_own_quantity_its_standard_error(monkeypatch):
+    """The whole of ``louis_covariance`` on a Hessian with one direction the draws cannot
+    resolve: it used to return no standard error for anything. The quantity that direction is
+    mostly made of is held, the rest keep theirs, and the status names what it is confounded
+    with. The holds have to repeat with one more round of draws before the fit settles."""
+    from types import SimpleNamespace
+
+    from tenqsp_fit import saem as S
+
+    H = _flat_hessian(-0.2)
+    rng = np.random.default_rng(1)
+
+    class Rounds:  # stands in for Louis: the same Hessian each round, scattered a little
+        def __init__(self, eng, x):
+            self.rounds = []
+
+        def add(self, *a):
+            E = rng.normal(0, 1.0, H.shape)
+            self.rounds.append(H + 0.5 * (E + E.T))
+
+        @property
+        def draws(self):
+            return 100 * len(self.rounds)
+
+        def hessian(self, leave_out=None):
+            rs = [r for k, r in enumerate(self.rounds) if k != leave_out]
+            return sum(rs) / len(rs)
+
+        def scores(self, leave_out=None):  # pragma: no cover - not a sandwich here
+            raise AssertionError
+
+    monkeypatch.setattr(S, "Louis", Rounds)
+    eng = SimpleNamespace(sc=[("as is",)] * 3, anneal_idx=[], err_idx=[])
+    names = ["a", "b", "c"]
+    cov, draws, worst = S.louis_covariance(eng, np.zeros(3), (None, None), lambda: (None, None),
+                                           [], names)  # fmt: skip
+    assert cov["not_determined"] == ["a"]  # 0.8 of a, 0.6 of b
+    assert np.isnan(cov["se"][0]) and np.all(np.isfinite(cov["se"][1:]))
+    assert "a is not determined apart from b: no standard error" in cov["covariance_status"]
+    # not settled at the first round that could hold anything: the same hold has to come back
+    assert draws > 100 * S.LOUIS_MIN_ROUNDS

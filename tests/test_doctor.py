@@ -423,3 +423,22 @@ def test_a_shape_the_data_do_not_determine():
     a, b = Dr._shapes(res)
     assert "covers 0" in a.message and "the lognormal" in a.message and "power=fix(0)" in a.remedy
     assert "reaches past 100" in b.message and "df=fix(1000)" in b.remedy
+
+
+def test_a_quantity_held_for_a_ridge_is_sent_to_the_ridge_not_to_a_bound():
+    """A "conditional" status covers both an estimate at a bound and a quantity held because
+    it is not determined apart from others. What to do differs: widening a bound does nothing for a
+    ridge, so the note points at the ridge finding instead."""
+    status = ("conditional: a is not determined apart from b: no standard error; the others' "
+              "are computed with it held there")  # fmt: skip
+    H = np.diag([400.0, 1e-9])
+    bound = SimpleNamespace(hessian_u=H, names=["a", "b"], scales=[("log",)] * 2,
+                            covariance_status="conditional: a ended at a bound")  # fmt: skip
+    ridge = SimpleNamespace(hessian_u=H, names=["a", "b"], scales=[("log",)] * 2,
+                            covariance_status=status, not_determined=["a"])  # fmt: skip
+    (at_bound,) = [f for f in Dr._determination(bound) if f.check == "standard errors"]
+    (apart,) = [f for f in Dr._determination(ridge) if f.check == "standard errors"]
+    assert at_bound.severity == apart.severity == "note"
+    assert "widen it" in at_bound.remedy and "widen" not in apart.remedy
+    assert apart.remedy == "see the ridge below for what tells them apart."
+    assert "ridge" in [f.check for f in Dr._determination(ridge)]

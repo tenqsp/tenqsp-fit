@@ -307,7 +307,8 @@ def no_covariance(p: int, status: str | None = None) -> dict:
     """No standard errors (a stopped fit: the Hessian away from the minimum means nothing)."""
     nan = np.full((p, p), np.nan)
     return dict(se=np.full(p, np.nan), ci=np.full((p, 2), np.nan), cov_u=nan, cov=nan,
-                covariance_status=status or STOPPED_SE, hessian_u=nan)  # fmt: skip
+                covariance_status=status or STOPPED_SE, hessian_u=nan,
+                no_information=[], not_determined=[])  # fmt: skip
 
 
 def _inverse(H, keep) -> np.ndarray | None:
@@ -336,8 +337,9 @@ def _inverse(H, keep) -> np.ndarray | None:
 
 
 def covariance(
-    value, u, sc, *, gradient=None, hessian=None, held=(), names=None, near_zero=(), scores=None
-) -> dict:
+    value, u, sc, *, gradient=None, hessian=None, held=(), names=None, near_zero=(),
+    scores=None, undetermined=None,
+) -> dict:  # fmt: skip
     """Standard errors from the Hessian of -2LL on the estimation scale, by central
     differences of the values (or of a ``gradient``, when there is one; NONMEM's covariance
     step, R matrix): covariance = 2 H^-1, carried to the reported scale. Returns
@@ -348,11 +350,14 @@ def covariance(
     they have no standard error, the others' come from the Hessian without them (held where
     they are), and ``covariance_status`` names them. ``scores``: each unit's gradient of its
     term of -2LL (units, p): the sandwich ``H^-1 S H^-1``, S the sum of the scores' outer
-    products (NONMEM's default ``$COV``), in place of ``2 H^-1``."""
+    products (NONMEM's default ``$COV``), in place of ``2 H^-1``. ``undetermined``:
+    ``{index: the other indices of its direction}`` for quantities not determined apart from
+    others (ADR 0009), held as ``near_zero`` and named in ``covariance_status``."""
     u = np.asarray(u, float)
     p, h = len(u), FD_STEP
     if hessian is not None:
-        return _from_hessian(np.asarray(hessian, float), u, sc, held, names, near_zero, scores)
+        return _from_hessian(np.asarray(hessian, float), u, sc, held, names, near_zero, scores,
+                             undetermined)  # fmt: skip
     E = np.eye(p) * h
     workers = ThreadPoolExecutor(max_workers=max(1, min(4 * p, os.cpu_count() or 1)))
     try:
@@ -382,17 +387,19 @@ def covariance(
                 k += 4
         H = np.triu(H) + np.triu(H, 1).T
     workers.shutdown()
-    return _from_hessian(H, u, sc, held, names, near_zero, scores)
+    return _from_hessian(H, u, sc, held, names, near_zero, scores, undetermined)
 
 
-def _from_hessian(H, u, sc, held, names, near_zero=(), scores=None) -> dict:
+def _from_hessian(H, u, sc, held, names, near_zero=(), scores=None, undetermined=None) -> dict:
     """``covariance`` from the Hessian of -2LL on the estimation scale (and, with
     ``scores``, the units' gradients: the sandwich)."""
     p = len(u)
     H = 0.5 * (H + H.T)
     near_zero = sorted(set(near_zero) - set(held))
     held = sorted(set(held))
-    keep = [i for i in range(p) if i not in held and i not in near_zero]
+    undetermined = {i: v for i, v in (undetermined or {}).items()
+                    if i not in held and i not in near_zero}  # fmt: skip
+    keep = [i for i in range(p) if i not in held and i not in near_zero and i not in undetermined]
     cov_u, status = _inverse(H, keep), "ok"
     if cov_u is not None and scores is not None:
         G = np.asarray(scores, float)[:, keep]
@@ -415,8 +422,14 @@ def _from_hessian(H, u, sc, held, names, near_zero=(), scores=None) -> dict:
         parts.append(f"{which(near_zero)} {'is' if len(near_zero) == 1 else 'are'} near 0 (a "
                      "boundary) and the data give no information on "
                      f"{'it' if len(near_zero) == 1 else 'them'}: no standard error")  # fmt: skip
+    for i, others in sorted(undetermined.items()):
+        parts.append(
+            f"{which([i])} is not determined apart from {which(others)}: no standard error"
+            if others
+            else f"{which([i])} is not determined by the data: no standard error"
+        )
     if parts:
-        it = "it" if len(held) + len(near_zero) == 1 else "them"
+        it = "it" if len(held) + len(near_zero) + len(undetermined) == 1 else "them"
         status = f"conditional: {'; '.join(parts)}; the others' are computed with {it} held there"
     if cov_u is None:
         cov_u = np.full((p, p), np.nan)
@@ -451,6 +464,7 @@ def _from_hessian(H, u, sc, held, names, near_zero=(), scores=None) -> dict:
         covariance_status=status,
         hessian_u=H,
         no_information=[names[i] if names is not None else i for i in near_zero],
+        not_determined=[names[i] if names is not None else i for i in sorted(undetermined)],
     )
 
 

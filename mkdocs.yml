@@ -100,3 +100,4 @@ nav:
       - "0006 bounded optimizers": adr/0006-bounded-optimizers.md
       - "0007 vi defaults": adr/0007-vi-defaults.md
       - "0008 negative curvature": adr/0008-negative-curvature.md
+      - "0009 unresolved direction": adr/0009-unresolved-direction.md
