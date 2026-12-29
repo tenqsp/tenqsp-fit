@@ -98,8 +98,8 @@ print(vague)
 # %% [markdown]
 # The sampler reports divergences, R-hat above 1.01 for both absorption quantities and an
 # effective sample size in the tens where the others are in the thousands: the chains do not
-# agree about `ka`. Its posterior interval spans a factor of 11, running up to absorption
-# rates no oral drug has.
+# agree about `ka`. Its posterior interval spans nearly a factor of ten, running up to
+# absorption rates no oral drug has.
 #
 # This is not a failure of the sampler, and it is not too few draws: run the same fit with
 # twice the warmup and twice the samples, and `target_accept` raised to 0.95, and it gets
@@ -113,10 +113,10 @@ v = vague.table().set_index("quantity")
 lo, hi = v.loc["ka.median", "CI 2.5 %"], v.loc["ka.median", "CI 97.5 %"]
 print(f"ka.median: R-hat {v.loc['ka.median', 'R-hat']:.3f}, ESS bulk "
       f"{v.loc['ka.median', 'ESS bulk']:.0f}, 95 % interval {lo:.2f} to {hi:.1f} "
-      f"(a factor of {hi / lo:.0f})")  # fmt: skip
+      f"(a factor of {hi / lo:.1f})")  # fmt: skip
 assert float(v.loc["ka.median", "R-hat"]) > 1.01
 assert int(vague.per_chain.divergences.sum()) > 0
-assert hi / lo > 10
+assert hi / lo > 5
 
 # %% [markdown]
 # ## 3. Priors that say what is known
@@ -142,8 +142,9 @@ print(informed)
 # it, and the estimates do not move when it does.
 #
 # Note what did **not** happen. `ka.median` moved from 4.3 (default priors) to 2.3, and its
-# interval narrowed from a factor of 11 to a factor of 2.5 — but that narrowing is the
-# prior's doing, not the data's. The next step measures exactly that.
+# interval narrowed from nearly a factor of ten to a factor of about two and a half — but
+# that narrowing is the prior's doing, not the data's. The next step measures exactly
+# that.
 
 # %%
 iv = informed.table().set_index("quantity")

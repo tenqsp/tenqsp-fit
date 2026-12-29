@@ -78,6 +78,14 @@ if it were fixed there, and `result.covariance_status` begins with "conditional"
 The doctor warns about it. Report such an estimate as "at the bound",
 and use a [profile](determined.md#profile-likelihood) for what the data say about it.
 
+**A quantity not determined apart from others** is held in the same way, after `method saem`:
+where one direction of the curvature is one the draws cannot resolve, the quantity it is
+mostly made of has no standard error, "conditional" names what it is confounded with, and
+every other quantity keeps its own rather than all of them being lost to that one direction.
+`result.not_determined` lists them, and the doctor's
+[ridge](determined.md#ridges-quantities-the-data-cannot-tell-apart) finding says what would tell them
+apart.
+
 **Shrinkage** (with parameters that vary between units): 1 minus the SD of the units' normal
 scores, per varying parameter. Near 0, each unit's own values are informed by its own data;
 above 30 % the doctor warns that plots of the units' values are unreliable.
@@ -98,6 +106,7 @@ RSE and interval columns are empty. A `note:` line under the table reports a sta
 | `result.corr` | the correlations of the estimates, one row and column per quantity (after `nuts`, over the draws); the passport adds the eigenvalues of this matrix, as NONMEM's `$COV PRINT=E` |
 | `result.m2ll`, `result.status` | −2LL and the status |
 | `result.covariance_status` | `"ok"`, or why there are no standard errors |
+| `result.not_determined` | quantities held because they are not determined apart from others (`saem`); `result.no_information`, the spreads near 0 |
 | `result.shrinkage` | `{parameter: shrinkage}` (`laplace`) |
 | `result.starts` | one row per start: its −2LL, steps, status, where it started and where it ended |
 | `result.trace` | every step of every start: start, iteration, −2LL and the values |

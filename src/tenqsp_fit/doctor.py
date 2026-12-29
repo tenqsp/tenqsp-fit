@@ -376,7 +376,12 @@ def _determination(result) -> list[Finding]:
                            "see the ridge below, if any; otherwise check that the fit "
                            "converged (result.plot_trace())."))  # fmt: skip
     elif status.startswith("conditional"):
+        # held because it is not determined apart from others: the ridge below says which
+        # combination, and what to do is the ridge's remedy, not a bound's
+        apart = bool(getattr(result, "not_determined", []) or [])
         out.append(Finding("standard errors", "note", status + ".",
+                           "see the ridge below for what tells them apart."
+                           if apart else
                            "if the bound is not part of the model, widen it, or fix the "
                            "quantity and say so."))  # fmt: skip
     if H.ndim != 2:

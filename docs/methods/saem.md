@@ -130,7 +130,16 @@ from the units, against which a shift of every study's effect costs almost nothi
   below 10 % of it (for the quantities determined within about 50 %). The printout says how
   many draws were used and the largest Monte Carlo error left. A spread near 0 (below
   0.01) that the data give no information on has no standard error, as an estimate at a
-  bound; the others are computed with it held there. FOCE-I's curvature is not used: where
+  bound; the others are computed with it held there. So does a quantity whose direction the
+  draws cannot resolve: where the Hessian will not invert, each direction's curvature is
+  measured against its own Monte Carlo error (the same jackknife, along that eigenvector),
+  and a direction whose curvature is within three times that error of 0 is one no reachable
+  number of draws would settle. The quantity it is mostly made of is held, the status names
+  what it could not be told apart from (`result.not_determined`), and the rest keep their
+  standard errors instead of all of them being lost to one direction ([ADR
+  0009](../adr/0009-unresolved-direction.md)). A direction that really curves downward is
+  not held: that is a fit not at a minimum, and the doctor reports it as one.
+  FOCE-I's curvature is not used: where
   a spread is weakly determined it can bend the wrong way at SAEM's estimates (not positive
   definite), as it did for Monolix's parent–metabolite demo.
 - **Individual values:** `result.individual()` at the conditional modes (as `laplace`),

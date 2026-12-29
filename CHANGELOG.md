@@ -26,6 +26,24 @@ versioning; `0.x` releases may change the API.
     ELBO and the variational mean per start.
 
 ### Fixed
+- **One undetermined direction cost a `method saem` fit every standard error.** The covariance
+  is the inverse of the Hessian from Louis' formula, so a single direction the data do not
+  determine left no standard error, no correlation and no interval for any quantity. There was
+  already a remedy for the commonest case — a spread between units below 0.01 is held, as an
+  estimate at a bound is — but it is decided from the estimate's own size: on Monolix's
+  parent–metabolite demo (tutorial 6) the spread in question is 0.0120, just above that
+  threshold, so all 18 quantities lost their standard errors under jax 0.12.2 and kept them
+  under 0.12.1, from estimates that agree to four digits.
+  Now, where the Hessian will not invert, each direction's curvature is measured against its
+  own Monte Carlo error — the same jackknife over rounds of draws the standard errors already
+  use, taken along that eigenvector — and a direction whose curvature is within three times
+  that error of 0 is one no reachable number of draws would settle. The quantity it is mostly
+  made of is held, `covariance_status` names what it could not be told apart from (also in
+  `result.not_determined`), and every other quantity keeps its standard error. A direction
+  that really curves downward is **not** held: that is a fit not at a minimum, and the doctor
+  still reports it as one. The doctor's `ridge` finding is unchanged and still names the
+  combination and prices the remedies. `covariance()` takes the held quantities as
+  `undetermined=`. See [ADR 0009](docs/adr/0009-unresolved-direction.md).
 - **The doctor called a flat direction a saddle.** A negative eigenvalue of the Hessian was
   reported as `not at a minimum: the fit stopped at a saddle or before the minimum`, on a fixed
   relative threshold. But neither way of getting the Hessian measures a nearly flat direction

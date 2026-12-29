@@ -50,6 +50,7 @@ spread, it can bend the wrong way at SAEM's estimates.
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -66,6 +67,7 @@ from .live import default_progress
 from .optimize import (
     NOT_ASKED,
     SANDWICH,
+    SINGULAR,
     _Progress,
     _Run,
     covariance,
@@ -109,6 +111,12 @@ LOUIS_TOL = 0.1  # draws are added until the Monte Carlo error of each standard 
 LOUIS_DETERMINED = 0.5  # ... below 0.5 on the estimation scale (~50 % RSE) is under 10 %
 LOUIS_MIN_ROUNDS = 4  # (by a jackknife over rounds of importance draws: at least 4) ...
 LOUIS_MAX_ROUNDS = 16  # ... and up to 16
+# A direction in which the Hessian does not curve by more than LOUIS_FLAT times the Monte
+# Carlo error of that curvature is not resolved by the draws, and more of them will not
+# resolve it (ADR 0009): the quantity that direction is mostly made of is held, as a spread
+# near 0 is, and the others' standard errors are computed with it held there.
+LOUIS_FLAT = 3.0  # the usual bar for calling a difference real
+LOUIS_LOADING = 0.3  # loadings of a direction that count as part of it (the doctor's LOADING)
 SPREAD_NEAR_0 = 0.01  # a spread below this without information: held, as at a bound (the
 # doctor's "spread near 0")
 
@@ -1000,13 +1008,45 @@ class Louis:
         return 0.5 * (H + H.T)
 
 
+def _unresolved(H, rounds, keep):
+    """The quantity to hold where the draws do not resolve a direction's curvature, and the
+    others that direction is made of: the flattest direction of ``H`` over ``keep`` whose
+    curvature is within LOUIS_FLAT times its own Monte Carlo error of 0 (a jackknife over the
+    leave-one-round-out Hessians ``rounds``, along that same direction). More draws cannot
+    settle such a direction in any reachable number, and it is what blocks the inverse; a
+    direction that curves downward by more than that error is a fit not at a minimum, which
+    is reported as one. None where the flattest direction is resolved."""
+    keep = list(keep)
+    if len(keep) < 2 or len(rounds) < 2:
+        return None
+    ix = np.ix_(keep, keep)
+    A = 0.5 * (H[ix] + H[ix].T)
+    if not np.all(np.isfinite(A)):
+        return None
+    w, V = np.linalg.eigh(A)
+    top = float(w[-1])
+    if top <= 0:  # no direction curves upward: not a minimum, not a measurement gap
+        return None
+    K, v = len(rounds), V[:, 0]  # the flattest direction: the one that blocks the inverse
+    q = np.array([float(v @ (0.5 * (B[ix] + B[ix].T)) @ v) for B in rounds])
+    err = math.sqrt((K - 1) / K * float(np.sum((q - q.mean()) ** 2)))
+    if w[0] < -LOUIS_FLAT * err:  # it really does curve downward: not a minimum, not a gap
+        return None
+    if w[0] > max(LOUIS_FLAT * err, SINGULAR * top):  # resolved: nothing to hold
+        return None
+    order = list(np.argsort(-np.abs(v)))
+    return keep[order[0]], [keep[j] for j in order[1:] if abs(v[j]) >= LOUIS_LOADING]
+
+
 def louis_covariance(eng: Engine, x, first, more, held, names, sandwich: bool = False):
     """Standard errors by Louis' formula: the first round of draws ``first`` (draws,
     log-weights), then further rounds from ``more()`` until the Hessian is positive definite
     and the Monte Carlo error of every standard error of a determined quantity (below
     LOUIS_DETERMINED on the estimation scale), by a jackknife over the rounds, is below
     LOUIS_TOL of it; LOUIS_MIN_ROUNDS to LOUIS_MAX_ROUNDS rounds. A spread without
-    information (near 0, a boundary) gets no standard error, as an estimate at a bound.
+    information (near 0, a boundary) gets no standard error, as an estimate at a bound; so
+    does a quantity whose direction the draws cannot resolve (``_unresolved``, ADR 0009),
+    rather than every quantity losing its standard error to one direction.
     ``sandwich``: ``H^-1 S H^-1``, S from each unit's expected score given its data (the
     gradient of its term of -2LL, by Fisher's identity) from the same draws.
     Returns (covariance dict, draws used, the largest Monte Carlo error of a determined
@@ -1016,34 +1056,57 @@ def louis_covariance(eng: Engine, x, first, more, held, names, sandwich: bool = 
     spreads = [i for i in eng.anneal_idx if i not in held and i not in eng.err_idx]
     near = [i for i in spreads if abs(float(x[i])) < SPREAD_NEAR_0]
 
+    flat: dict[int, list[int]] = {}  # not determined apart from others: held, as a spread near 0
+
     def cov_of(H, hold=None, leave_out=None):  # hold: the spreads near 0 held (None: if need)
         S = acc.scores(leave_out) if sandwich else None
         if not hold:
-            cov = covariance(None, u, sc, hessian=H, held=held, names=names, scores=S)
+            cov = covariance(None, u, sc, hessian=H, held=held, names=names, scores=S,
+                             undetermined=flat)  # fmt: skip
             if hold is False or not cov["covariance_status"].startswith("failed") or not near:
                 return cov, False
         return covariance(None, u, sc, hessian=H, held=held, names=names, near_zero=near,
-                          scores=S), True  # fmt: skip
+                          scores=S, undetermined=flat), True  # fmt: skip
 
     acc = Louis(eng, x)
     acc.add(*first)
-    worst = float("nan")
+    worst, before = float("nan"), None
     while True:
-        cov, hold = cov_of(acc.hessian())
+        H = acc.hessian()
         K = len(acc.rounds)
-        if K >= LOUIS_MIN_ROUNDS and not cov["covariance_status"].startswith("failed"):
+        # which quantities are held is decided again from every round's Hessian, never
+        # carried over: the first rounds' estimate of a nearly flat direction is the
+        # roughest, and holding what it happened to point at would outlive the draws
+        # that said so
+        flat.clear()
+        cov, hold = cov_of(H)
+        loo_H = [acc.hessian(leave_out=k) for k in range(K)] if K >= LOUIS_MIN_ROUNDS else []
+        while loo_H and cov["covariance_status"].startswith("failed"):
+            # a direction the draws do not resolve is why it will not invert, and more draws
+            # will not resolve it: hold the quantity it is mostly made of and try again
+            out = set(held) | set(flat) | (set(near) if hold else set())
+            found = _unresolved(H, loo_H, [i for i in range(len(u)) if i not in out])
+            if found is None:
+                break
+            flat[found[0]] = found[1]
+            cov, hold = cov_of(H)
+        if loo_H and not cov["covariance_status"].startswith("failed"):
             se_u = np.sqrt(np.diag(np.asarray(cov["cov_u"], float)))
             det = np.isfinite(se_u) & (se_u < LOUIS_DETERMINED)
             # the Monte Carlo error of each standard error: jackknife over the rounds
             loo = []
             for k in range(K):
-                c, _ = cov_of(acc.hessian(leave_out=k), hold, leave_out=k)
+                c, _ = cov_of(loo_H[k], hold, leave_out=k)
                 loo.append(np.sqrt(np.diag(np.asarray(c["cov_u"], float))))
             loo = np.array(loo)
             mc = np.sqrt((K - 1) / K * np.sum((loo - loo.mean(0)) ** 2, axis=0))
             worst = float(np.max(mc[det] / se_u[det])) if det.any() else 0.0
-            if np.isfinite(worst) and worst <= LOUIS_TOL:
+            # where quantities were held, one more round has to hold the same ones: that the
+            # draws agree on which direction they cannot resolve is part of being settled
+            settled = not flat or set(flat) == before
+            if settled and np.isfinite(worst) and worst <= LOUIS_TOL:
                 break
+        before = set(flat)
         if K >= LOUIS_MAX_ROUNDS:
             break
         acc.add(*more())
