@@ -15,3 +15,4 @@ a later record supersedes an earlier one.
 | [0007](0007-vi-defaults.md) | `method vi`: a full-rank normal (low rank above 30 dimensions), Adam at 0.003, and the Pareto k as the check | accepted |
 | [0008](0008-negative-curvature.md) | A negative eigenvalue of the Hessian is checked by measuring that direction's own curvature | accepted |
 | [0009](0009-unresolved-direction.md) | A direction the draws cannot resolve: one quantity held, not every standard error lost | accepted |
+| [0010](0010-smc-defaults.md) | `method smc`: the step size searched before every rung, and the cloud settled at the posterior after the ladder arrives | accepted |

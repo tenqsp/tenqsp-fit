@@ -10,7 +10,9 @@ the data can and cannot determine.**
 
 It fits individual and population models by optimization
 (`method optimize`), the Laplace approximation (`method laplace`, FOCE-I), stochastic
-approximation EM (`method saem`, as Monolix) and NUTS (`method nuts`); reports ridges and what the data cannot determine (the doctor, profile
+approximation EM (`method saem`, as Monolix), NUTS (`method nuts`), variational inference
+(`method vi`, approximate) and sequential Monte Carlo (`method smc`, several modes and the
+evidence); reports ridges and what the data cannot determine (the doctor, profile
 likelihoods); checks the model (visual predictive checks, NPDE, residual patterns,
 leave-one-out cross-validation, posterior predictive checks); and gives predictions with
 their uncertainty.
