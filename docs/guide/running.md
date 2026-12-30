@@ -89,7 +89,9 @@ varying parameters centred (see [NUTS](../methods/nuts.md#centred-or-non-centred
 so has `method saem`: `method saem explore=150 smooth=100 replicates=3 samples=1000` (see
 [SAEM](../methods/saem.md)), `method vi`: `method vi guide=full steps=10000 draws=4000`,
 with `rank=` for `guide=lowrank` (see [VI](../methods/vi.md)), and `method smc`:
-`method smc particles=1000 replicates=3 steps=10` (see [SMC](../methods/smc.md)). `starts`
+`method smc particles=1000 replicates=3 steps=10` (see [SMC](../methods/smc.md)).
+`method auto` takes no options of its own, but reads `options budget=` (minutes, for the
+pilot chains) and `options pilot=` (see [auto](../methods/auto.md)). `starts`
 and `seed` stay on the `options` line for every method.
 
 `problem.summary()` lists the options, written or default:

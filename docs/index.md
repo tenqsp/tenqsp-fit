@@ -36,7 +36,7 @@ print(result)          # estimates, standard errors, and what the doctor found
 
 ## What it does
 
-- **Six methods.** `optimize` fits one set of parameters (one experiment, or the data
+- **Six methods, and one that chooses between them.** `optimize` fits one set of parameters (one experiment, or the data
   pooled) by least squares or maximum likelihood, from several starts. `laplace` fits a
   population, with parameters that vary between units, by the Laplace approximation
   (FOCE-I); `saem` fits the same population by stochastic approximation EM, as Monolix,
@@ -44,7 +44,9 @@ print(result)          # estimates, standard errors, and what the doctor found
   No-U-Turn Sampler; [`vi`](methods/vi.md) approximates that same posterior by fitting one
   normal shape to it, for when `nuts` is too slow; and [`smc`](methods/smc.md) carries a
   cloud of particles from the priors to it, which is what finds a posterior's several modes
-  and returns the evidence.
+  and returns the evidence. [`auto`](methods/auto.md) fits the cheap method that suits the
+  data and then **recommends** what to run next, with the evidence for it and an estimate of
+  what it would cost -- including recommending that nothing more be run.
 - **The model is any TenQSP model**: compartments, or structured populations over age, size
   or depth, with doses, events and categories. TenQSP gives exact derivatives of every
   output: `optimize`, `laplace` and `nuts` use exact gradients.

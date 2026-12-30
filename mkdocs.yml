@@ -90,6 +90,7 @@ nav:
       - nuts: methods/nuts.md
       - vi: methods/vi.md
       - smc: methods/smc.md
+      - auto: methods/auto.md
   - Not yet: not-yet.md
   - Decision records:
       - adr/README.md
@@ -103,3 +104,4 @@ nav:
       - "0008 negative curvature": adr/0008-negative-curvature.md
       - "0009 unresolved direction": adr/0009-unresolved-direction.md
       - "0010 smc defaults": adr/0010-smc-defaults.md
+      - "0011 routing": adr/0011-routing.md

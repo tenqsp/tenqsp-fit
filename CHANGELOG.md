@@ -6,6 +6,26 @@ versioning; `0.x` releases may change the API.
 ## [Unreleased]
 
 ### Added
+- **`method auto`: a cheap fit, and a recommendation of what to run next.** It fits
+  `optimize`, or `laplace` where parameters vary, reads the evidence that fit already
+  leaves, and comes back with a recommendation, the evidence for it, and an estimate of what
+  following it would cost. Nothing expensive runs unasked: `result.proceed()` acts on the
+  recommendation, and `tf.fit(problem, auto=True)` is the opt-in for both in one call.
+  - **It recommends** `smc` (starts in several places with a barrier between them, or pilot
+    chains that settled apart), `saem` (hierarchical, and FOCE-I disagrees with the exact
+    likelihood), `nuts` (sloppy but one hill), "stage 1 sufficient" (every check passed), or
+    **misspecification** -- which outranks everything else, because a model that does not
+    describe its data is not a method choice.
+  - **It abstains** when a check cannot be answered, naming what would answer it. One start
+    cannot speak to whether there are several optima, so a single-start fit abstains rather
+    than claim a sufficiency nothing tested.
+  - **Several optima are distinguished from a ridge by asking the model**: -2LL at the
+    midpoint between the two furthest end positions. Grouping by -2LL alone gets both cases
+    wrong -- symmetric modes have equal -2LL, and so does a ridge (ADR 0011).
+  - **The cost estimate** is measured seconds per gradient times the gradients a method
+    needs, printed as an order of magnitude, with what is nominal said to be nominal.
+  - `options budget=` (minutes, default 10) bounds the optional pilot chains; `options
+    pilot=true|false` forces or skips them.
 - **`method smc`: the posterior by sequential Monte Carlo**, for a posterior with more than
   one mode — and for the evidence, which no other method here returns. A cloud of particles
   starts at the quantities' priors and is carried to the posterior along a ladder of
