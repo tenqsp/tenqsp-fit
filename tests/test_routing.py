@@ -92,7 +92,7 @@ def test_budget_and_pilot_are_options(tmp_path):
     [("pilot=maybe", "pilot is true or false"), ("budget=0", "must be > 0")],
 )
 def test_bad_options_say_what_is_allowed(tmp_path, bad, says):
-    (tmp_path / "line.csv").write_text("ID,TIME,DV\n1,0,40\n")
+    (tmp_path / "line.csv").write_text("ID,TIME,DV\n1,0,40\n", "utf-8")
     with pytest.raises(ValueError, match=says):
         tf.Problem.from_text(
             f'{LINE}\n\nfit line\ndata "{tmp_path / "line.csv"}"\nunit ID\nobserve y = DV\n'
