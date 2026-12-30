@@ -745,7 +745,7 @@ def loo(result, *, held_out=None, draws: int = DRAWS, refit="auto", k: int = 10,
             "groups."
         )
     t0 = time.perf_counter()
-    if result.method not in ("nuts", "vi", "laplace", "saem", "optimize"):
+    if result.method not in ("nuts", "vi", "smc", "laplace", "saem", "optimize"):
         raise ValueError(f"loo: not available after method {result.method}.")
     if refit not in ("auto", True, False):
         raise ValueError(f"loo: refit is 'auto', True or False, got {refit!r}.")

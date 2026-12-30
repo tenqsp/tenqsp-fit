@@ -6,6 +6,44 @@ versioning; `0.x` releases may change the API.
 ## [Unreleased]
 
 ### Added
+- **`method smc`: the posterior by sequential Monte Carlo**, for a posterior with more than
+  one mode — and for the evidence, which no other method here returns. A cloud of particles
+  starts at the quantities' priors and is carried to the posterior along a ladder of
+  temperatures, each chosen to keep half the particles carrying weight, with HMC moves
+  between the rungs (blackjax). It samples exactly the density `nuts` samples, so the same
+  problem file can be fitted either way.
+  - `method smc particles=1000 replicates=3 steps=10` on the method line; `options seed=` and
+    `timeout=` as for every other method. `options starts=` is refused, with `replicates=` as
+    the thing to use.
+  - **The modes.** `result.clusters` gives each mode found, its weight and its median per
+    quantity. More than one is reported by the doctor as a problem, because `result.table()`
+    and every interval are computed over all the particles and so describe a point between
+    the modes. `nuts` can sit in one mode without saying so, and `vi` can hold only one.
+  - **The evidence.** `result.log_evidence`, with `result.log_evidence_se` from the spread
+    between replicates — a measured error bar, not a formula. For comparing models fitted to
+    the same data.
+  - **Did it work?** The replicates' agreement on the evidence, whether they agree on the
+    modes' weights (a cloud cannot cross between separated modes, so disagreement there means
+    no weight can be believed), the acceptance over the ladder, and how many distinct
+    ancestors the particles end with (a collapsed cloud gives intervals that are too narrow).
+    No R-hat or effective sample size: particles are not a chain, and the ESS is half the
+    particles at every rung by construction.
+  - The step size of the HMC moves is **searched before every rung**, not set from the
+    dimension: with two modes in the cloud the mass matrix is the distance between them while
+    the move that must be accepted is within one, and a fixed rule leaves the particles
+    resampled but never moved, at acceptance 0 (ADR 0010).
+  - When the ladder reaches the posterior the cloud is **settled there** — further HMC moves
+    at temperature 1 until its spread stops changing. blackjax's tempered step reweights the
+    particles to the new temperature but moves them at the previous one, so the cloud that
+    comes back from the last rung is spread as it was a rung earlier; without the settling
+    every interval is a third too wide (measured against an exact answer in ADR 0010). The
+    evidence is unaffected, and `result.smc` shows the settling passes.
+  - Where a correlation block, a prior factor or a centred parameter ties the quantities
+    together, that part cannot be drawn from directly: the path starts from the quantities'
+    own priors and tempers the rest with the likelihood. The posterior at the end is the full
+    one, and the result says in a note when this applies.
+  - It is the most expensive method here: `particles` x `steps` x (temperatures + settling
+    passes) model runs per replicate — about 27x `method nuts` on a three-parameter PK fit. `options timeout=` and Ctrl-C keep what the finished rungs hold.
 - **`method vi`: an approximate posterior by variational inference**, for when `nuts` is the
   right method but too slow. It approximates exactly the density `nuts` samples — the same
   potential, priors and non-centred scores — by fitting one normal shape to it with NumPyro's

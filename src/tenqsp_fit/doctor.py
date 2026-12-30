@@ -160,14 +160,20 @@ def examine(result, *, quick: bool | None = None, say=None) -> Doctor:
     out: list[Finding] = []
     nuts = result.method == "nuts"
     vi = result.method == "vi"
+    smc = result.method == "smc"
     saem = result.method == "saem"
     if result.status == "stopped":
         by = getattr(result, "stopped_by", None)
         out.append(Finding("stopped", "note", "the fit was stopped before it ended"
                            + (f", by {by}" if by else "") + ": the findings are about where "
                            "it stopped."))  # fmt: skip
-    if nuts or vi:
-        out += _convergence(result) if nuts else _approximation(result)
+    if nuts or vi or smc:
+        if nuts:
+            out += _convergence(result)
+        elif vi:
+            out += _approximation(result)
+        else:
+            out += _particles(result)
         out += _contraction(result)
         out += _weak_posterior(result)
         out += _shapes(result)
@@ -1356,6 +1362,33 @@ def _gradients_nuts(result) -> list[Finding]:
         fd = (float(U2(jnp.asarray(f + h * d))) - float(U2(jnp.asarray(f - h * d)))) / (2 * h)
         rel.append(abs(fd - float(exact)) / max(abs(fd), abs(float(exact)), 1e-2))
     return [_gradient_finding(rel, rtol2, result.problem)]
+
+
+def _particles(result) -> list[Finding]:
+    """After ``method smc``: whether the replicates agreed on the evidence, whether the cloud
+    survived the ladder, and the modes the particles found."""
+    out = []
+    for w in result.warnings():
+        if w.startswith("the particles found"):
+            severity = "problem"  # more than one mode: a median over them describes none
+        elif w.startswith("one replicate"):
+            severity = "note"
+        else:
+            severity = "warning"
+        out.append(Finding("particles", severity, w))
+    ev = {"log evidence": result.log_evidence, "modes": len(result.clusters),
+          "replicates": len(result.evidence_per_replicate)}  # fmt: skip
+    if not out:
+        se = result.log_evidence_se
+        spread = "" if np.isnan(se) else f" +/- {se:.3f} between replicates"
+        out.append(Finding("particles", "note",
+                           f"the replicates agreed: log evidence {result.log_evidence:.3f}"
+                           f"{spread}, one mode. The evidence compares this model with "
+                           "another fitted to the same data, not with nothing.",
+                           evidence=ev))  # fmt: skip
+    else:
+        out[0].evidence = out[0].evidence or ev
+    return out
 
 
 def _approximation(result) -> list[Finding]:

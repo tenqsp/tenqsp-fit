@@ -52,12 +52,17 @@ METHODS = {
         ("chains", "warmup", "samples", "target_accept", "centred"),
     ),
     "vi": ("Bayesian, approximate: variational inference", ("guide", "rank", "steps", "draws")),
+    "smc": (
+        "Bayesian, sequential Monte Carlo: the modes and the evidence",
+        ("particles", "replicates", "steps"),
+    ),
 }
 # a method's options with their defaults (printed in the summary)
 METHOD_DEFAULTS = {
     "nuts": {"chains": 4, "warmup": 1000, "samples": 1000, "target_accept": 0.9, "centred": False},
     "saem": {"explore": 150, "smooth": 100, "replicates": 3, "samples": 1000},
     "vi": {"guide": "full", "rank": 10, "steps": 10000, "draws": 4000},
+    "smc": {"particles": 1000, "replicates": 3, "steps": 10},
 }
 CONSTANTS = {"e": "exp(1)"}  # names users may expect (TenQSP knows pi, not e)
 # options with their defaults (printed in the summary; rule: no silent defaults)
@@ -1804,6 +1809,12 @@ class Problem:
                     "options starts: method saem runs replicates instead (method saem "
                     "replicates=3).",
                 )
+        elif self._method.name == "smc" and self._options.get("starts", 1) != 1:
+            add(
+                None,
+                "options starts: method smc starts from a cloud spread over the priors, and "
+                "runs it again with replicates (method smc replicates=3).",
+            )
         if self._options.get("se", "hessian") == "sandwich" and self._method is not None:
             meth = self._method.name
             if meth not in ("laplace", "saem"):

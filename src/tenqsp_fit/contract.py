@@ -33,6 +33,9 @@ METHODS = {
     "vi": "the same joint posterior as nuts, approximated by one fitted normal shape "
     "(variational inference): approximate, and running longer does not make it exact; "
     "result.pareto_k says how good the approximation is",
+    "smc": "the same joint posterior as nuts, carried from the quantities' priors to the "
+    "posterior by sequential Monte Carlo: exact up to Monte Carlo error, with the modes "
+    "(result.clusters) and the evidence (result.log_evidence) the others do not give",
 }
 
 

@@ -493,9 +493,9 @@ class Result:
 
     @property
     def draw_based(self) -> bool:
-        """Whether the result holds posterior draws (methods ``nuts`` and ``vi``) instead of
-        one set of estimates with standard errors."""
-        return self.method in ("nuts", "vi")
+        """Whether the result holds posterior draws (methods ``nuts``, ``vi`` and ``smc``)
+        instead of one set of estimates with standard errors."""
+        return self.method in ("nuts", "vi", "smc")
 
     @property
     def estimates(self) -> dict[str, float]:
