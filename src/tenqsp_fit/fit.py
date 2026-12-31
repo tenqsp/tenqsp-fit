@@ -12,16 +12,26 @@ from .problem import METHODS
 __all__ = ["fit"]
 
 
-def fit(problem, *, method: str | None = None, progress: str | None = None):
+def fit(problem, *, method: str | None = None, progress: str | None = None,
+        auto: bool = False):  # fmt: skip
     """Fit ``problem``: ``result = tf.fit(problem)``. ``method`` overrides the problem's
-    (``"optimize"``, ``"laplace"``, ``"saem"``, ``"nuts"``, ``"vi"``, ``"smc"``);
+    (``"optimize"``, ``"laplace"``, ``"saem"``, ``"nuts"``, ``"vi"``, ``"smc"``, ``"auto"``);
     ``progress``
     (``"text"``, ``"plot"`` or ``"none"``) the problem's ``options progress`` (default: the
     live plot in a notebook, the text elsewhere). Returns a ``Result``; the doctor's
-    findings (``result.doctor()``) end its printout."""
+    findings (``result.doctor()``) end its printout.
+
+    ``auto=True`` routes and then runs what the routing recommends, in one call -- the same
+    as ``tf.fit(problem, method="auto").proceed()``. The recommendation is still on the
+    result, as ``result.routing``, so what was chosen and why is never lost."""
     from .doctor import examine
 
+    if auto:
+        routed = fit(problem, method="auto", progress=progress)
+        return routed.proceed() if routed.routing.method else routed
     result = _fit(problem, method=method, progress=progress)
+    if getattr(result, "routing", None) is not None:
+        return result  # method auto has examined its own stage-1 fit already
     shown = progress or problem._options.get("progress")
     say = (lambda text: None) if shown == "none" else (lambda text: print(text, flush=True))
     result._doctor = examine(result, say=say)
@@ -43,6 +53,10 @@ def _fit(problem, *, method=None, progress=None, with_se: bool = True):
     if progress is not None and progress not in ("text", "plot", "none"):
         raise ValueError(f"progress is 'text', 'plot' or 'none', got {progress!r}.")
     varying = [d.name for d in problem._varying()]
+    if name == "auto":
+        from .routing import fit_auto
+
+        return fit_auto(problem, progress=progress)
     if name == "optimize" and varying:
         raise ValueError(
             f"method optimize fits one set of parameters, but {', '.join(varying)} vary "

@@ -56,6 +56,7 @@ METHODS = {
         "Bayesian, sequential Monte Carlo: the modes and the evidence",
         ("particles", "replicates", "steps"),
     ),
+    "auto": ("a cheap fit, then a recommendation of what to run next", ()),
 }
 # a method's options with their defaults (printed in the summary)
 METHOD_DEFAULTS = {
@@ -68,7 +69,7 @@ CONSTANTS = {"e": "exp(1)"}  # names users may expect (TenQSP knows pi, not e)
 # options with their defaults (printed in the summary; rule: no silent defaults)
 OPTIONS = {"rtol": 1e-6, "atol": None, "starts": 1, "seed": 0, "maxiter": None, "progress": None,
            "checks": "full", "timeout": None, "cache": "on", "backend": "auto",
-           "se": "hessian"}  # fmt: skip
+           "se": "hessian", "budget": 10.0, "pilot": None}  # fmt: skip
 
 
 def _guide_option(v):
@@ -1302,6 +1303,16 @@ class Problem:
             elif k == "backend":
                 if v not in ("auto", "jax", "native"):
                     raise ValueError(f"options: backend is 'auto', 'jax' or 'native', got {v!r}.")
+            elif k == "budget":
+                if not _as_float(v, "options: budget") > 0:
+                    raise ValueError("options: budget is minutes, and must be > 0.")
+            elif k == "pilot":
+                # in text it is written pilot=true / pilot=false, and arrives as a string
+                if isinstance(v, str) and v.strip().lower() in ("true", "false"):
+                    v = v.strip().lower() == "true"
+                    options = {**options, k: v}
+                if v not in (True, False):
+                    raise ValueError(f"options: pilot is true or false, got {v!r}.")
             elif k == "cache":
                 if v not in ("on", "off", True, False):
                     raise ValueError(f"options: cache is 'on' or 'off', got {v!r}.")

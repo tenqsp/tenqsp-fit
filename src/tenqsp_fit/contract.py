@@ -36,6 +36,9 @@ METHODS = {
     "smc": "the same joint posterior as nuts, carried from the quantities' priors to the "
     "posterior by sequential Monte Carlo: exact up to Monte Carlo error, with the modes "
     "(result.clusters) and the evidence (result.log_evidence) the others do not give",
+    "auto": "whatever the cheap method that suits the data answers -- method optimize, or "
+    "method laplace where parameters vary -- together with a recommendation of what to run "
+    "next (result.routing). The recommendation is evidence about the fit, not a fit",
 }
 
 

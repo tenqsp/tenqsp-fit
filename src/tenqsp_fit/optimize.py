@@ -34,6 +34,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import os
 import sys
@@ -662,6 +663,28 @@ class Result:
             params.append(dataclasses.replace(p, value=new))
         return tq.Model.from_ir(dataclasses.replace(ir, params=tuple(params)))
 
+    def proceed(self, *, progress=None):
+        """Run what ``method auto`` recommended, on the same problem.
+
+        Only for a result from ``method auto``. When the routing recommended no method --
+        stage 1 was enough, the model is misspecified, or it abstained -- nothing is run and
+        this result is returned unchanged, because there is nothing it would be honest to do.
+        The method that runs finds its own starting point, as it does when written by hand."""
+        from .fit import fit
+
+        routing = getattr(self, "routing", None)
+        if routing is None:
+            raise ValueError("proceed() is for a result from method auto; this one is from "
+                             f"method {self.method}.")  # fmt: skip
+        if routing.method is None:
+            return self
+        from .routing import for_method
+
+        out = fit(for_method(self._auto_problem, routing.method), method=routing.method,
+                  progress=progress)  # fmt: skip
+        out.routing = dataclasses.replace(routing, how="auto")
+        return out
+
     def exact_m2ll(self, samples: int = 1000, seed: int = 7):
         """-2LL at the estimates by importance sampling, with its Monte Carlo standard error
         and the lowest effective sample size of a unit: ``(value, SE, ESS)``. After method
@@ -1077,6 +1100,8 @@ class Result:
             sh = ", ".join(f"{k} {100 * v:.1f} %" for k, v in self.shrinkage.items())
             lines += ["", f"shrinkage (1 - SD of the units' scores): {sh}"]
         lines += [f"note: {t}" for t in getattr(self, "notes", [])]
+        if getattr(self, "routing", None) is not None:
+            lines += ["", repr(self.routing)]
         if getattr(self, "_doctor", None) is not None:  # the doctor reports the bounds
             return "\n".join(lines + self._doctor_lines())
         lines += ["", *(f"warning: {t}" for t in near_bound_text(self))] if self.near_bounds else []

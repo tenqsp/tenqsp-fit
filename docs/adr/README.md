@@ -16,3 +16,4 @@ a later record supersedes an earlier one.
 | [0008](0008-negative-curvature.md) | A negative eigenvalue of the Hessian is checked by measuring that direction's own curvature | accepted |
 | [0009](0009-unresolved-direction.md) | A direction the draws cannot resolve: one quantity held, not every standard error lost | accepted |
 | [0010](0010-smc-defaults.md) | `method smc`: the step size searched before every rung, and the cloud settled at the posterior after the ladder arrives | accepted |
+| [0011](0011-routing.md) | `method auto`: several optima are different places **with a barrier**, scaled by the standard error; a check that cannot be answered abstains | accepted |
